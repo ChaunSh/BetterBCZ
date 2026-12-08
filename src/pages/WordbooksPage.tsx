@@ -4,12 +4,23 @@ import { useI18n } from "../i18n";
 import { useAppStore } from "../stores/appStore";
 import {
   tauriApi,
+  type StudyRecordItem,
   type UserBookCategory,
   type UserBookBasicInfo,
+  type UserLearnedWordInfo,
   type WordListItem,
-  type WordMedia,
+  type WordListWordMetaV2,
 } from "../services/tauriApi";
+import { isWordCompletedInClassic, isWordLearnedInGame } from "../core/study/wordQueueSelector";
 import { WheelPicker, type WheelOption } from "../components/WheelPicker";
+
+interface MergedWordRow {
+  topicId: number;
+  word: string;
+  meanCn: string;
+  isKilled: boolean;
+  isLearned: boolean;
+}
 
 export const WordbooksPage: React.FC = () => {
   const { t, fmt } = useI18n();
@@ -55,10 +66,14 @@ export const WordbooksPage: React.FC = () => {
     [wordsPerGroup]
   );
 
-  // Word list status
-  const [wordItems, setWordItems] = useState<WordListItem[]>([]);
-  const [wordMediaMap, setWordMediaMap] = useState<Record<number, WordMedia>>({});
+  // Word list status (unified across GameApiService + Classic + WordListWordMetaV3 so zero blank rows & exact statuses)
+  const [wordRows, setWordRows] = useState<MergedWordRow[]>([]);
+  const [gameRecordMap, setGameRecordMap] = useState<Map<number, StudyRecordItem>>(new Map());
+  const [gameVersion, setGameVersion] = useState<number>(0);
   const [wordFilter, setWordFilter] = useState<"all" | "learned" | "unlearned" | "killed">("all");
+  const [wordSearch, setWordSearch] = useState("");
+  const [wordLimit, setWordLimit] = useState(80);
+  const [savingPlan, setSavingPlan] = useState(false);
 
   useEffect(() => {
     if (activePlan) {
@@ -88,16 +103,89 @@ export const WordbooksPage: React.FC = () => {
   const loadWordList = async (bookId: number) => {
     setLoading(true);
     setError(null);
+    setWordLimit(80);
     try {
-      const list = await tauriApi.getWordListStatus(bookId);
-      setWordItems(list);
-      const batchIds = list.slice(0, 60).map((w) => w.topicId);
-      if (batchIds.length > 0) {
-        const media = await tauriApi.getMediaBatch(batchIds);
-        const map: Record<number, WordMedia> = {};
-        for (const m of media) map[m.topicId] = m;
-        setWordMediaMap(map);
+      const [metaV3, roadmap, statusList, classicLearned, gameRecResp] = await Promise.all([
+        tauriApi.getWordMetaV3(bookId).catch(() => [] as WordListWordMetaV2[]),
+        tauriApi.getRoadmapV2(bookId).catch(() => []),
+        tauriApi.getWordListStatus(bookId).catch(() => [] as WordListItem[]),
+        tauriApi.getLearnedWords(bookId).catch(() => [] as UserLearnedWordInfo[]),
+        tauriApi.gameGetStudyRecord(bookId).catch(() => null),
+      ]);
+
+      const metaMap = new Map<number, { word: string; meanCn: string }>();
+      for (const m of metaV3) {
+        const w = m.word.trim();
+        if (w) metaMap.set(m.topicKey.topicId, { word: w, meanCn: m.meanCn.trim() });
       }
+
+      const statusMap = new Map<number, WordListItem>();
+      for (const s of statusList) statusMap.set(s.topicId, s);
+
+      const classicMap = new Map<number, UserLearnedWordInfo>();
+      for (const c of classicLearned) classicMap.set(c.topicId, c);
+
+      const gMap = new Map<number, StudyRecordItem>();
+      for (const g of gameRecResp?.studyRecords ?? []) gMap.set(g.topicId, g);
+      setGameRecordMap(gMap);
+      setGameVersion(gameRecResp?.version ?? 0);
+
+      // Build ordered unique topic IDs across roadmap, metaV3, and cloud records
+      const orderedIds: number[] = [];
+      const seen = new Set<number>();
+      const pushId = (id: number) => {
+        if (id > 0 && !seen.has(id)) {
+          seen.add(id);
+          orderedIds.push(id);
+        }
+      };
+      for (const r of roadmap) pushId(r.topicId);
+      for (const m of metaV3) pushId(m.topicKey.topicId);
+      for (const g of gameRecResp?.studyRecords ?? []) pushId(g.topicId);
+      for (const s of statusList) pushId(s.topicId);
+
+      // Fetch any missing metadata for the first chunk of IDs via getWordMetaV2 (so never blank)
+      const missingKeys = orderedIds
+        .filter((id) => !metaMap.has(id))
+        .slice(0, 120)
+        .map((topicId) => ({ topicId, wordLevelId: bookId, tagId: 0 }));
+      if (missingKeys.length > 0) {
+        const extraMeta = await tauriApi.getWordMetaV2(missingKeys).catch(() => [] as WordListWordMetaV2[]);
+        for (const m of extraMeta) {
+          const w = m.word.trim();
+          if (w) metaMap.set(m.topicKey.topicId, { word: w, meanCn: m.meanCn.trim() });
+        }
+      }
+
+      const rows: MergedWordRow[] = [];
+      for (const tid of orderedIds) {
+        const meta = metaMap.get(tid);
+        if (!meta || !meta.word) continue; // Never render empty/phantom rows
+
+        const g = gMap.get(tid);
+        const c = classicMap.get(tid);
+        const st = statusMap.get(tid);
+
+        const isKilled = Boolean(g?.isKilled || c?.score === -1 || st?.cut);
+        const isLearned =
+          !isKilled &&
+          Boolean(
+            isWordLearnedInGame(g) ||
+              isWordCompletedInClassic(c) ||
+              (c && c.score !== -1024 && c.score > 0) ||
+              (st && (st.mastered > 0 || st.status > 0))
+          );
+
+        rows.push({
+          topicId: tid,
+          word: meta.word,
+          meanCn: meta.meanCn,
+          isKilled,
+          isLearned,
+        });
+      }
+
+      setWordRows(rows);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -140,13 +228,30 @@ export const WordbooksPage: React.FC = () => {
   ) => {
     setError(null);
     setFeedback(null);
+    setSavingPlan(true);
     try {
-      await tauriApi.selectBook(bookId, dCount, rCount, 0, grpCount);
+      // Persist to BOTH official backends:
+      // 1) GameApiService.select_game_book(book_id, group_count) for Round-Mode accounts (target_round / group_plan)
+      // 2) UserStudyApiService.select_book(book_id, daily, review, mode, group_count) for Classic & review plan
+      const results = await Promise.allSettled([
+        tauriApi.gameSelectBook(bookId, grpCount),
+        tauriApi.selectBook(bookId, dCount, rCount, 0, grpCount),
+      ]);
+      const anyOk = results.some((r) => r.status === "fulfilled");
+      if (!anyOk) {
+        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+        throw new Error(String(firstErr?.reason ?? "保存学习计划失败"));
+      }
+      if (bookId !== activeBookId) {
+        await tauriApi.setActivePlans([bookId]).catch(() => {});
+      }
       setActiveBookId(bookId);
       await refreshHomeData(bookId);
       setFeedback(t.wordbooks.planSaved);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setSavingPlan(false);
     }
   };
 
@@ -154,14 +259,108 @@ export const WordbooksPage: React.FC = () => {
     if (!activeBookId) return;
     setError(null);
     try {
-      if (action === "kill") await tauriApi.cutWords(activeBookId, [topicId]);
-      if (action === "unkill") await tauriApi.cancelCutWords(activeBookId, [topicId]);
-      if (action === "relearn") await tauriApi.relearnWords(activeBookId, [topicId]);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const existingGame = gameRecordMap.get(topicId);
+      const hasGameRecords = gameVersion > 0 || gameRecordMap.size > 0;
+
+      const ops: Promise<unknown>[] = [];
+      if (action === "kill") {
+        ops.push(tauriApi.cutWords(activeBookId, [topicId]));
+        if (hasGameRecords) {
+          ops.push(
+            tauriApi.gameSubmitStudyRecord(gameVersion, activeBookId, [
+              {
+                topicId,
+                stage: 4,
+                isKilled: true,
+                halfTime: Math.max(1, existingGame?.halfTime ?? 1),
+                nextReviewTime: nowSec + 86400 * 365,
+                learnTime: existingGame?.learnTime || nowSec,
+                lastModifyTime: Date.now(),
+                correctTimes: (existingGame?.correctTimes ?? 0) + 1,
+                attemptTimes: (existingGame?.attemptTimes ?? 0) + 1,
+                usageTime: existingGame?.usageTime ?? 1,
+                reviewCount: (existingGame?.reviewCount ?? 0) + 1,
+              },
+            ])
+          );
+        }
+      } else if (action === "unkill") {
+        ops.push(tauriApi.cancelCutWords(activeBookId, [topicId]));
+        if (hasGameRecords) {
+          ops.push(
+            tauriApi.gameSubmitStudyRecord(gameVersion, activeBookId, [
+              {
+                topicId,
+                stage: 1,
+                isKilled: false,
+                halfTime: Math.max(1, existingGame?.halfTime ?? 1),
+                nextReviewTime: nowSec,
+                learnTime: existingGame?.learnTime || nowSec,
+                lastModifyTime: Date.now(),
+                correctTimes: existingGame?.correctTimes ?? 1,
+                attemptTimes: existingGame?.attemptTimes ?? 1,
+                usageTime: existingGame?.usageTime ?? 1,
+                reviewCount: existingGame?.reviewCount ?? 1,
+              },
+            ])
+          );
+        }
+      } else if (action === "relearn") {
+        ops.push(tauriApi.relearnWords(activeBookId, [topicId]));
+        if (hasGameRecords) {
+          ops.push(
+            tauriApi.gameSubmitStudyRecord(gameVersion, activeBookId, [
+              {
+                topicId,
+                stage: 0,
+                isKilled: false,
+                halfTime: 0,
+                nextReviewTime: 0,
+                learnTime: 0,
+                lastModifyTime: Date.now(),
+                correctTimes: 0,
+                attemptTimes: 0,
+                usageTime: 0,
+                reviewCount: 0,
+              },
+            ])
+          );
+        }
+      }
+
+      await Promise.allSettled(ops);
       await loadWordList(activeBookId);
+      refreshHomeData(activeBookId).catch(() => {});
     } catch (e) {
       setError(String(e));
     }
   };
+
+  const wordCounts = useMemo(() => {
+    let learned = 0;
+    let unlearned = 0;
+    let killed = 0;
+    for (const r of wordRows) {
+      if (r.isKilled) killed += 1;
+      else if (r.isLearned) learned += 1;
+      else unlearned += 1;
+    }
+    return { all: wordRows.length, learned, unlearned, killed };
+  }, [wordRows]);
+
+  const filteredWordList = useMemo(() => {
+    const q = wordSearch.trim().toLowerCase();
+    return wordRows.filter((w) => {
+      if (wordFilter === "killed" && !w.isKilled) return false;
+      if (wordFilter === "learned" && (!w.isLearned || w.isKilled)) return false;
+      if (wordFilter === "unlearned" && (w.isLearned || w.isKilled)) return false;
+      if (q && !w.word.toLowerCase().includes(q) && !w.meanCn.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [wordRows, wordFilter, wordSearch]);
 
   const currentBookInfo = activeBookId ? booksById[activeBookId] : null;
   const remainingWords = Math.max(
@@ -169,17 +368,6 @@ export const WordbooksPage: React.FC = () => {
     (currentBookInfo?.totalWordsCount ?? 0) - (activePlan?.learnedWordsCount ?? 0)
   );
   const estDays = dailyCount > 0 ? Math.max(1, Math.ceil(remainingWords / dailyCount)) : 0;
-
-  const filteredWordList = useMemo(() => {
-    return wordItems
-      .filter((w) => {
-        if (wordFilter === "killed") return w.cut;
-        if (wordFilter === "learned") return !w.cut && w.mastered > 0;
-        if (wordFilter === "unlearned") return !w.cut && w.mastered === 0;
-        return true;
-      })
-      .slice(0, 80);
-  }, [wordItems, wordFilter]);
 
   return (
     <div className="page-container">
@@ -291,9 +479,10 @@ export const WordbooksPage: React.FC = () => {
                 <button
                   type="button"
                   className="m3-btn m3-btn-filled"
+                  disabled={savingPlan}
                   onClick={() => handleSelectBook(activeBookId, dailyCount, reviewCount, newGroups)}
                 >
-                  <Check size={16} /> {t.wordbooks.savePlan}
+                  <Check size={16} /> {savingPlan ? "正在保存…" : t.wordbooks.savePlan}
                 </button>
               </div>
             </div>
@@ -381,10 +570,10 @@ export const WordbooksPage: React.FC = () => {
           <div className="flex-row flex-wrap">
             {(
               [
-                ["all", t.wordbooks.filterAll],
-                ["learned", t.wordbooks.filterLearned],
-                ["unlearned", t.wordbooks.filterUnlearned],
-                ["killed", t.wordbooks.filterKilled],
+                ["all", `${t.wordbooks.filterAll} (${wordCounts.all})`],
+                ["learned", `${t.wordbooks.filterLearned} (${wordCounts.learned})`],
+                ["unlearned", `${t.wordbooks.filterUnlearned} (${wordCounts.unlearned})`],
+                ["killed", `${t.wordbooks.filterKilled} (${wordCounts.killed})`],
               ] as const
             ).map(([f, label]) => (
               <button
@@ -392,11 +581,34 @@ export const WordbooksPage: React.FC = () => {
                 type="button"
                 className={`m3-chip ${wordFilter === f ? "selected" : ""}`}
                 style={{ cursor: "pointer" }}
-                onClick={() => setWordFilter(f)}
+                onClick={() => {
+                  setWordFilter(f);
+                  setWordLimit(80);
+                }}
               >
                 {label}
               </button>
             ))}
+          </div>
+
+          <div style={{ position: "relative", maxWidth: 420 }}>
+            <Search
+              size={15}
+              style={{
+                position: "absolute",
+                left: 13,
+                top: "50%",
+                transform: "translateY(-50%)",
+                color: "var(--md-on-surface-variant)",
+              }}
+            />
+            <input
+              className="m3-input"
+              style={{ paddingLeft: 36 }}
+              placeholder="搜索当前词表单词或中文释义…"
+              value={wordSearch}
+              onChange={(e) => setWordSearch(e.target.value)}
+            />
           </div>
 
           {loading ? (
@@ -405,63 +617,75 @@ export const WordbooksPage: React.FC = () => {
             <div className="m3-card">{t.app.noData}</div>
           ) : (
             <div className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {filteredWordList.map((item) => {
-                const media = wordMediaMap[item.topicId];
-                return (
-                  <div
-                    key={item.topicId}
-                    className="flex-between flex-wrap"
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: "var(--md-radius-md)",
-                      background: "var(--md-surface-container)",
-                    }}
-                  >
-                    <div>
-                      <strong>{media?.word ?? `Topic #${item.topicId}`}</strong>
-                      {media?.wordMeanCn && (
-                        <span style={{ marginLeft: 10, fontSize: 13, color: "var(--md-on-surface-variant)" }}>
-                          {media.wordMeanCn}
-                        </span>
-                      )}
-                      {item.cut && (
-                        <span className="m3-chip m3-chip-warning" style={{ marginLeft: 8 }}>
-                          {t.wordbooks.filterKilled}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex-row">
-                      {item.cut ? (
-                        <button
-                          type="button"
-                          className="m3-btn m3-btn-outlined"
-                          style={{ padding: "6px 12px", fontSize: 12 }}
-                          onClick={() => handleWordAction(item.topicId, "unkill")}
-                        >
-                          {t.wordbooks.actionUnkill}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="m3-btn m3-btn-tonal"
-                          style={{ padding: "6px 12px", fontSize: 12 }}
-                          onClick={() => handleWordAction(item.topicId, "kill")}
-                        >
-                          <Scissors size={13} /> {t.wordbooks.actionKill}
-                        </button>
-                      )}
+              {filteredWordList.slice(0, wordLimit).map((item) => (
+                <div
+                  key={item.topicId}
+                  className="flex-between flex-wrap"
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "var(--md-radius-md)",
+                    background: "var(--md-surface-container)",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                    <strong>{item.word}</strong>
+                    {item.meanCn && (
+                      <span style={{ marginLeft: 10, fontSize: 13, color: "var(--md-on-surface-variant)" }}>
+                        {item.meanCn}
+                      </span>
+                    )}
+                    {item.isKilled ? (
+                      <span className="m3-chip m3-chip-warning" style={{ marginLeft: 8 }}>
+                        {t.wordbooks.filterKilled}
+                      </span>
+                    ) : item.isLearned ? (
+                      <span className="m3-chip m3-chip-success" style={{ marginLeft: 8 }}>
+                        {t.wordbooks.filterLearned}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex-row">
+                    {item.isKilled ? (
                       <button
                         type="button"
                         className="m3-btn m3-btn-outlined"
                         style={{ padding: "6px 12px", fontSize: 12 }}
-                        onClick={() => handleWordAction(item.topicId, "relearn")}
+                        onClick={() => handleWordAction(item.topicId, "unkill")}
                       >
-                        <RotateCcw size={13} /> {t.wordbooks.actionRelearn}
+                        {t.wordbooks.actionUnkill}
                       </button>
-                    </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="m3-btn m3-btn-tonal"
+                        style={{ padding: "6px 12px", fontSize: 12 }}
+                        onClick={() => handleWordAction(item.topicId, "kill")}
+                      >
+                        <Scissors size={13} /> {t.wordbooks.actionKill}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="m3-btn m3-btn-outlined"
+                      style={{ padding: "6px 12px", fontSize: 12 }}
+                      onClick={() => handleWordAction(item.topicId, "relearn")}
+                    >
+                      <RotateCcw size={13} /> {t.wordbooks.actionRelearn}
+                    </button>
                   </div>
-                );
-              })}
+                </div>
+              ))}
+
+              {filteredWordList.length > wordLimit && (
+                <button
+                  type="button"
+                  className="m3-btn m3-btn-tonal"
+                  style={{ alignSelf: "center", marginTop: 4 }}
+                  onClick={() => setWordLimit((n) => n + 100)}
+                >
+                  加载更多（已显示 {wordLimit} / {filteredWordList.length}）
+                </button>
+              )}
             </div>
           )}
         </div>

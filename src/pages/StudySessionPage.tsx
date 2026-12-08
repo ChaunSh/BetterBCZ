@@ -1081,38 +1081,6 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   justifyContent: "center",
                 }}
               >
-                {/* 3-Stage New Word Progression Indicator */}
-                {(activeWord.stageTotal ?? 1) > 1 && (
-                  <div
-                    className="flex-row"
-                    style={{ justifyContent: "center", marginBottom: 12, gap: 8 }}
-                  >
-                    <span className="m3-chip selected" style={{ fontSize: 12, padding: "4px 12px" }}>
-                      {activeVariant === "new_context_choice"
-                        ? "例句认词 · 1/3"
-                        : activeVariant === "word_to_cn"
-                          ? "看词选义 · 2/3"
-                          : "看义选词 · 3/3"}
-                    </span>
-                    <div className="flex-row" style={{ gap: 5 }}>
-                      {[1, 2, 3].map((step) => (
-                        <span
-                          key={step}
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: "50%",
-                            background:
-                              step <= (activeWord.stageStep ?? 1)
-                                ? "var(--md-primary)"
-                                : "var(--md-outline-variant)",
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {activeVariant === "spell" ? (
                   <div>
                     <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>
@@ -1143,12 +1111,57 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                     <div style={{ fontSize: 28, fontWeight: 800, lineHeight: 1.4 }}>
                       {activeWord.meanCn}
                     </div>
+                    {(activeWord.stageTotal ?? 1) > 1 && (
+                      <div
+                        className="flex-row"
+                        style={{ justifyContent: "center", gap: 6, marginTop: 10 }}
+                        aria-label={`学习进度 ${activeWord.stageStep ?? 1}/${activeWord.stageTotal}`}
+                      >
+                        {[1, 2, 3].map((step) => (
+                          <span
+                            key={step}
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: "50%",
+                              background:
+                                step <= (activeWord.stageStep ?? 1)
+                                  ? "var(--md-primary)"
+                                  : "var(--md-outline-variant)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
                     <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: "-0.02em" }}>
                       {activeWord.word}
                     </div>
+                    {/* 3-stage progress dots placed cleanly between word and phonetic (#2) */}
+                    {(activeWord.stageTotal ?? 1) > 1 && (
+                      <div
+                        className="flex-row"
+                        style={{ justifyContent: "center", gap: 6, margin: "8px 0 4px" }}
+                        aria-label={`学习进度 ${activeWord.stageStep ?? 1}/${activeWord.stageTotal}`}
+                      >
+                        {[1, 2, 3].map((step) => (
+                          <span
+                            key={step}
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: "50%",
+                              background:
+                                step <= (activeWord.stageStep ?? 1)
+                                  ? "var(--md-primary)"
+                                  : "var(--md-outline-variant)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
                     {(activeWord.accentUs || activeWord.accentUk) && (
                       <div style={{ fontSize: 14, color: "var(--md-on-surface-variant)", marginTop: 4 }}>
                         {accent === "uk"

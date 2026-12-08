@@ -262,6 +262,52 @@ pub async fn get_home_v2(
         .await
 }
 
+pub async fn select_game_book(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+    book_id: i32,
+    group_count: i32,
+) -> Result<GamePlanEntry, RpcError> {
+    client
+        .call(
+            RPC_PATH,
+            "select_game_book",
+            ctx,
+            Some(access_token),
+            true,
+            1, // write RPC: single attempt
+            |w| {
+                w.write_i32_field(1, book_id);
+                w.write_i32_field(2, group_count);
+            },
+            |r, _| {
+                // Returns UserPlanInfo { 1: book_info, 2: plan_progress, 3: plan_version }
+                let mut entry = GamePlanEntry {
+                    book_id,
+                    target_round: group_count,
+                    ..Default::default()
+                };
+                r.read_struct(|r, f| match f.field_id {
+                    1 if f.field_type == CompactType::Struct => r.read_struct(|r, bf| match bf.field_id {
+                        1 if bf.field_type == CompactType::I32 => { entry.book_id = r.read_i32()?; Ok(()) }
+                        2 if bf.field_type == CompactType::Binary => { entry.book_name = r.read_string()?; Ok(()) }
+                        4 if bf.field_type == CompactType::I32 => { entry.count_per_round = r.read_i32()?; Ok(()) }
+                        _ => r.skip(bf.field_type),
+                    }),
+                    2 if f.field_type == CompactType::Struct => r.read_struct(|r, pr| match pr.field_id {
+                        1 if pr.field_type == CompactType::I32 => { entry.target_round = r.read_i32()?; Ok(()) }
+                        2 if pr.field_type == CompactType::I32 => { entry.finish_round = r.read_i32()?; Ok(()) }
+                        _ => r.skip(pr.field_type),
+                    }),
+                    _ => r.skip(f.field_type),
+                })?;
+                Ok(entry)
+            },
+        )
+        .await
+}
+
 pub async fn get_roadmap(
     client: &ThriftHttpClient,
     ctx: &ClientContext,

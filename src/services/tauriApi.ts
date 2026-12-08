@@ -608,6 +608,8 @@ export const tauriApi = {
   // Round-Based GameApi & AI Quiz
   gameGetHome: () => invoke<GameStudyHomeInfo>("game_get_home"),
   gameGetHomeV2: () => invoke<GamePlansHomeBundle>("game_get_home_v2"),
+  gameSelectBook: (bookId: number, groupCount: number) =>
+    invoke<GamePlanEntry>("game_select_book", { bookId, groupCount }),
   gameGetRoadmap: (bookId: number) => invoke<{ topicIds: number[]; version: number }>("game_get_roadmap", { bookId }),
   gameGetStudyRecord: (bookId: number) => invoke<StudyRecordResponse>("game_get_study_record", { bookId }),
   gameStartRound: (

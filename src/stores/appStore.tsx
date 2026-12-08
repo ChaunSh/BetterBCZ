@@ -106,7 +106,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           map[b.id] = b;
         }
         setBooksById(map);
-        setSelectedPlans(plans);
+
+        // Merge authoritative GameApiService plan counts (`targetRound` / `groupPlan`) into selectedPlans
+        // so Round-Mode accounts immediately reflect updates from `select_game_book` everywhere.
+        const gamePlanMap = new Map(
+          (gameHomeV2?.plans ?? []).map((gp) => [gp.bookId, gp])
+        );
+        const mergedPlans: SelectBookPlanInfo[] = plans.map((p) => {
+          const gp = gamePlanMap.get(p.bookId);
+          const gameBookMatch = gameHome && gameHome.book.bookId === p.bookId ? gameHome : null;
+          const wordsPerRound =
+            (gp && gp.countPerRound >= 5 ? gp.countPerRound : 0) ||
+            (p.countPerRound >= 5 ? p.countPerRound : 10);
+          const gameDaily =
+            (gp && gp.targetRound > 0 ? gp.targetRound * wordsPerRound : 0) ||
+            (gameBookMatch && gameBookMatch.learnInfo.groupPlan > 0
+              ? gameBookMatch.learnInfo.groupPlan * wordsPerRound
+              : 0);
+          return {
+            ...p,
+            countPerRound: wordsPerRound,
+            dailyPlanCount: gameDaily > 0 ? gameDaily : p.dailyPlanCount,
+            bookGroup: gp && gp.targetRound > 0 ? gp.targetRound : p.bookGroup,
+          };
+        });
+        setSelectedPlans(mergedPlans);
         setWinStreak(streak);
         setEntitlements(ent);
 
@@ -116,13 +140,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           gameHomeV2?.activeBookIds?.[0] ??
           (gameHome?.book.bookId ? gameHome.book.bookId : undefined) ??
           bundle.activeBookIds[0] ??
-          plans[0]?.bookId ??
+          mergedPlans[0]?.bookId ??
           null;
 
         if (resolvedBookId) {
           setActiveBookIdState(resolvedBookId);
           const classicHome = await tauriApi.getStudyHomeV2(resolvedBookId).catch(() => null);
-          const planForBook = plans.find((p) => p.bookId === resolvedBookId);
+          const planForBook = mergedPlans.find((p) => p.bookId === resolvedBookId);
           const bookInfo = map[resolvedBookId];
           const gameBookMatches = gameHome && gameHome.book.bookId === resolvedBookId ? gameHome : null;
           const gamePlanEntry = gameHomeV2?.plans.find((p) => p.bookId === resolvedBookId);
@@ -163,22 +187,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             total = learned;
           }
 
+          const wordsPerRound =
+            (gamePlanEntry && gamePlanEntry.countPerRound >= 5 ? gamePlanEntry.countPerRound : 0) ||
+            (planForBook && planForBook.countPerRound >= 5 ? planForBook.countPerRound : 10);
+          const gameDailyPlan =
+            (gamePlanEntry && gamePlanEntry.targetRound > 0
+              ? gamePlanEntry.targetRound * wordsPerRound
+              : 0) ||
+            (gameBookMatches && gameBookMatches.learnInfo.groupPlan > 0
+              ? gameBookMatches.learnInfo.groupPlan * wordsPerRound
+              : 0);
+
           const todayLearned = Math.max(
             classicHome?.today.learned ?? 0,
             gameBookMatches?.learnInfo.learned ?? 0,
-            gamePlanEntry ? gamePlanEntry.finishRound * (gamePlanEntry.countPerRound || 10) : 0
+            gamePlanEntry ? gamePlanEntry.finishRound * wordsPerRound : 0
           );
           const todayLearningPlan =
-            classicHome?.today.learningPlan ||
+            gameDailyPlan ||
             planForBook?.dailyPlanCount ||
-            (gamePlanEntry ? gamePlanEntry.targetRound * (gamePlanEntry.countPerRound || 10) : 0) ||
-            (gameBookMatches?.learnInfo.groupPlan ? gameBookMatches.learnInfo.groupPlan * 10 : 0);
+            classicHome?.today.learningPlan ||
+            0;
           const todayReviewed = Math.max(
             classicHome?.today.reviewed ?? 0,
             gameBookMatches?.learnInfo.reviewed ?? 0
           );
           const todayReviewPlan =
-            classicHome?.today.reviewPlan || planForBook?.reviewPlanCount || 0;
+            planForBook?.reviewPlanCount || classicHome?.today.reviewPlan || 0;
 
           const finished =
             Boolean(classicHome?.today.finished) ||

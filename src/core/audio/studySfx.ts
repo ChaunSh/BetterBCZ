@@ -1,17 +1,14 @@
 /**
  * Clean-room Web Audio API Sound Effects Synthesizer for BetterBCZ (PART 2.4).
- * Independently synthesizes tactile study SFX without bundling or copying original APK audio files:
- * - Correct answer: crisp bright two-tone rising chime (subtly pitches up during combo streaks)
- * - Combo milestone (5/10/30/50/100): celebratory ascending arpeggio sparkle
- * - Wrong answer: soft low muted double-thud
- * - Kill / Slash: crisp upward sweep + glass ding
- * - Settlement: warm major-7th victory chord
+ * Uses a DynamicsCompressorNode master bus + harmonic layering for crisp, loud,
+ * clip-free tactile audio on both desktop speakers and mobile devices.
  */
 
 class StudySfxEngine {
   private ctx: AudioContext | null = null;
+  private bus: DynamicsCompressorNode | null = null;
   private enabled = true;
-  private volume = 0.8;
+  private volume = 0.85;
 
   setEnabled(on: boolean): void {
     this.enabled = on;
@@ -29,28 +26,39 @@ class StudySfxEngine {
     return this.volume;
   }
 
-  private getContext(): AudioContext | null {
+  private getAudioBus(): { ctx: AudioContext; out: AudioNode } | null {
     if (!this.enabled || this.volume <= 0.001 || typeof window === "undefined") return null;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.12;
+      comp.connect(this.ctx.destination);
+      this.bus = comp;
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
-    return this.ctx;
+    return { ctx: this.ctx, out: this.bus ?? this.ctx.destination };
   }
 
   private playTone(
     freq: number,
     startOffsetSec: number,
     durationSec: number,
-    type: OscillatorType = "sine",
-    gainPeak = 0.16
+    type: OscillatorType = "triangle",
+    gainPeak = 0.56
   ): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudioBus();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime + startOffsetSec;
     const osc = ctx.createOscillator();
@@ -58,67 +66,72 @@ class StudySfxEngine {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
 
-    const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
+    // Perceptual volume curve so 100% is genuinely loud and clear on phone/desktop speakers
+    const scaledPeak = Math.max(0.0004, gainPeak * Math.pow(this.volume, 1.15));
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(scaledPeak, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(scaledPeak, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
     osc.start(now);
-    osc.stop(now + durationSec + 0.02);
+    osc.stop(now + durationSec + 0.025);
   }
 
   playCorrect(comboCount = 1): void {
-    // Escalate semitone gently on consecutive streaks (capped at +7 semitones)
     const step = Math.min(7, Math.max(0, comboCount - 1));
     const ratio = Math.pow(2, step / 12);
-    const base = 587.33 * ratio; // D5 -> rises cleanly with combo
-    this.playTone(base, 0, 0.13, "triangle", 0.17);
-    this.playTone(base * 1.25, 0.075, 0.2, "sine", 0.19);
+    const base = 587.33 * ratio;
+    this.playTone(base, 0, 0.14, "triangle", 0.58);
+    this.playTone(base * 2, 0, 0.09, "sine", 0.24);
+    this.playTone(base * 1.25, 0.07, 0.22, "triangle", 0.66);
+    this.playTone(base * 2.5, 0.07, 0.14, "sine", 0.26);
   }
 
   playComboMilestone(comboCount: number): void {
-    // Bright celebratory arpeggio at 5 / 10 / 30 / 50 / 100
     const notes =
       comboCount >= 30
         ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
         : [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((n, idx) => {
-      this.playTone(n, idx * 0.055, 0.24, "triangle", 0.16);
+      this.playTone(n, idx * 0.055, 0.25, "triangle", 0.56);
+      this.playTone(n * 2, idx * 0.055, 0.15, "sine", 0.2);
     });
   }
 
   playWrong(): void {
-    // Soft muted descending double-tone
-    this.playTone(235, 0, 0.14, "sawtooth", 0.08);
-    this.playTone(175, 0.11, 0.2, "triangle", 0.12);
+    this.playTone(220, 0, 0.16, "sawtooth", 0.34);
+    this.playTone(165, 0.11, 0.24, "triangle", 0.52);
   }
 
   playKill(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudioBus();
+    if (!audio) return;
+    const { ctx, out } = audio;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "triangle";
     osc.frequency.setValueAtTime(360, now);
-    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.14);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.18 * this.volume), now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(
+      Math.max(0.0004, 0.62 * Math.pow(this.volume, 1.15)),
+      now + 0.015
+    );
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
     osc.start(now);
-    osc.stop(now + 0.2);
+    osc.stop(now + 0.21);
 
-    this.playTone(1046.5, 0.11, 0.22, "sine", 0.14);
+    this.playTone(1046.5, 0.1, 0.24, "triangle", 0.52);
   }
 
   playSettlement(): void {
     const chord = [523.25, 659.25, 783.99, 987.77, 1046.5];
     chord.forEach((f, idx) => {
-      this.playTone(f, idx * 0.06, 0.42, "sine", 0.12);
+      this.playTone(f, idx * 0.06, 0.45, "triangle", 0.42);
     });
   }
 }

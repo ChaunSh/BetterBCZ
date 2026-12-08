@@ -75,6 +75,7 @@ pub fn run() {
             commands::study_get_config,
             commands::game_get_home,
             commands::game_get_home_v2,
+            commands::game_select_book,
             commands::game_get_roadmap,
             commands::game_get_study_record,
             commands::game_start_round,

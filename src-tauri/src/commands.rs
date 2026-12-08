@@ -547,6 +547,19 @@ pub async fn game_get_home_v2(
 }
 
 #[tauri::command]
+pub async fn game_select_book(
+    state: State<'_, AppState>,
+    book_id: i32,
+    group_count: i32,
+) -> Result<game::GamePlanEntry, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    game::select_game_book(&state.thrift, &ctx, &sess.access_token, book_id, group_count)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
 pub async fn game_get_roadmap(
     state: State<'_, AppState>,
     book_id: i32,
