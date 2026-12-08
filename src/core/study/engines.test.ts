@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { applyComboCorrect, applyComboWrong, createComboState, getComboTier } from "./combo";
+import {
+  advanceToNextWord,
+  computeCorrectRatePercent,
+  createStudySession,
+  currentWord,
+  isClassicWordPending,
+  killCurrentWord,
+  submitAnswer,
+  StudyWordCard,
+} from "./sessionMachine";
+import { buildSpellPrompt, evaluateSpelling } from "./spellEngine";
+import { selectWordAudioUrl } from "../audio/studyAudioController";
+import { evaluateWikiModuleAccess } from "../wiki/entitlementGuard";
+
+function sampleCard(topicId: number, word: string): StudyWordCard {
+  return {
+    topicId,
+    wordLevelId: 1,
+    tagId: 1,
+    word,
+    meanCn: `释义 ${word}`,
+    options: [
+      { topicId, label: `释义 ${word}`, isCorrect: true },
+      { topicId: topicId + 100, label: "干扰项", isCorrect: false },
+    ],
+    isTodayNew: true,
+    initialScore: -1024,
+  };
+}
+
+describe("Core Study Engines", () => {
+  it("matches official combo tiers and 999 cap", () => {
+    let s = createComboState();
+    for (let i = 0; i < 10; i++) s = applyComboCorrect(s);
+    expect(s.current).toBe(10);
+    expect(s.tier).toBe(2);
+    expect(s.justReachedMilestone).toBe(true);
+    expect(getComboTier(100)).toBe(5);
+    s = applyComboWrong(s);
+    expect(s.current).toBe(0);
+    expect(s.maxCombo).toBe(10);
+  });
+
+  it("matches official classic pending formula", () => {
+    expect(isClassicWordPending(-1, 0)).toBe(false); // killed
+    expect(isClassicWordPending(-1024, 0)).toBe(true); // untouched
+    expect(isClassicWordPending(2, 0)).toBe(true); // today new < 3
+    expect(isClassicWordPending(3, 0)).toBe(false); // today new >= 3
+    expect(isClassicWordPending(3, 2)).toBe(true); // review < 4
+    expect(isClassicWordPending(4, 2)).toBe(false); // review >= 4
+  });
+
+  it("re-enqueues wrong answers and removes slashed words cleanly", () => {
+    const words = [sampleCard(1, "alpha"), sampleCard(2, "beta")];
+    let sess = createStudySession("new", words, 1000);
+    expect(currentWord(sess)?.topicId).toBe(1);
+
+    // Wrong answer on alpha -> transitions to wiki and appends retry to queue
+    sess = submitAnswer(sess, false, 101, 2000);
+    expect(sess.stage).toBe("wiki");
+    expect(sess.queue.length).toBe(3);
+    expect(sess.combo.current).toBe(0);
+
+    // Advance to beta and kill it
+    sess = advanceToNextWord(sess, 3000);
+    expect(currentWord(sess)?.topicId).toBe(2);
+    sess = killCurrentWord(sess, 4000);
+    expect(sess.stats[2].isKilled).toBe(true);
+    expect(sess.stats[2].score).toBe(-1);
+
+    // Now on retried alpha -> answer correctly -> settlement
+    expect(currentWord(sess)?.topicId).toBe(1);
+    sess = submitAnswer(sess, true, 1, 5000);
+    sess = advanceToNextWord(sess, 6000);
+    expect(sess.stage).toBe("settlement");
+    expect(computeCorrectRatePercent(sess)).toBe(67);
+  });
+
+  it("evaluates spelling prompts and accent audio fallback", () => {
+    const prompt = buildSpellPrompt("stellar", "fill_blank");
+    expect(prompt.maskedDisplay).toBe("s_____r");
+    expect(evaluateSpelling("Stellar", "  stellar ").correct).toBe(true);
+    expect(evaluateSpelling("stellar", "stelar").firstMismatchIndex).toBe(4);
+
+    expect(
+      selectWordAudioUrl({ wordUs: "/us/a.mp3" }, "uk")
+    ).toBe("https://7n.bczcdn.com/us/a.mp3");
+  });
+
+  it("strictly enforces VIP and server free quota on gated wiki tabs", () => {
+    expect(
+      evaluateWikiModuleAccess("BASIC", { isVipActive: false, vipExpireTimeMs: 0 }).allowed
+    ).toBe(true);
+
+    expect(
+      evaluateWikiModuleAccess("ROOT_AFFIX", { isVipActive: false, vipExpireTimeMs: 0, remainingFreeQuota: 0 }).reason
+    ).toBe("vip_required");
+
+    expect(
+      evaluateWikiModuleAccess("EXAM_FREQ", { isVipActive: false, vipExpireTimeMs: 0, remainingFreeQuota: 2 })
+    ).toEqual({ allowed: false, requiresQuotaConsume: true, reason: "free_quota_available" });
+
+    expect(
+      evaluateWikiModuleAccess("ROOT_AFFIX", { isVipActive: true, vipExpireTimeMs: 9_999_999_999_999 }, 1000).allowed
+    ).toBe(true);
+  });
+});

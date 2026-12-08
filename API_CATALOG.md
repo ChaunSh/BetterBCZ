@@ -160,6 +160,7 @@ All core `ResourceService` endpoints used by BetterBCZ are **Read-Only**:
 | Hard Review Words & Data | `get_hardreview_words`, `get_hardreview_data` | Thrift | Cookie `access_token` | `HardReviewWordsReq { 1: book_id, 2: limit }` / `HardReviewReq { 1: topic_ids }` | `List<HardReviewWordItem>`, `List<HardReviewDataItem>` | **Read** | `ResourceService` | `Unverified (Static)` | High |
 | Word Radio Topics | `get_word_radio_topics` | Thrift | Cookie `access_token` | `WordRadioTopicReq { 1: book_id (i64), 2: page_size, 3: page }` | `WordRadioTopicPage { 1: total, 2: page, 3: page_size, 4: items }` | **Read** | `ResourceService` | `Unverified (Static)` | High |
 | Chain Learning Phrases | `get_chain_learning_phrases` | Thrift | Cookie `access_token` | `(List<i32>, List<i32>)` | `List<...>` | **Read** | `ResourceService` | `Unverified (Static)` | Medium |
+| Phrase Match Testlib (`BSUsers` `/rpc/users`) | `get_word_friends_info`, `redo_word_friend`, `save_word_friend_done_record` | Thrift | Cookie `access_token` | `(book_id: i32)` / `()` / `(book_id: i32, List<...>)` | JSON `MatchTestlib` string / `i32` | **Read / Write** | `MatchTestLoader`, `BSUsers$Client` (`classes12.dex`, `classes13.dex`) | `Unverified (Static)` | High |
 
 ---
 

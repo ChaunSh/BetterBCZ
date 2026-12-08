@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E66F5"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="slash" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#FB923C"/>
+    </linearGradient>
+  </defs>
+  <!-- Expressive M3 squircle base -->
+  <rect x="24" y="24" width="464" height="464" rx="124" fill="url(#bg)"/>
+  <!-- Subtle card silhouette -->
+  <rect x="92" y="102" width="328" height="308" rx="48" fill="#FFFFFF" fill-opacity="0.14"/>
+  <!-- Stylized bold "B" + vocabulary card glyph -->
+  <path d="M158 148h104c46 0 78 24 78 62 0 24-13 43-34 52 27 8 44 30 44 59 0 43-35 71-88 71H158V148zm56 92h44c18 0 29-9 29-24s-11-23-29-23h-44v47zm0 105h51c21 0 34-10 34-27s-13-27-34-27h-51v54z" fill="#FFFFFF"/>
+  <!-- Dynamic expressive "cut/斩" diagonal slash accent -->
+  <path d="M108 386L406 112c10-9 26-3 22 10-7 22-24 44-48 64L154 396c-16 14-44 6-46-10z" fill="url(#slash)"/>
+</svg>
