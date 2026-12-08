@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
 import { Volume2, X } from "lucide-react";
 import { StudyAudioController } from "../core/audio/studyAudioController";
 
@@ -15,139 +16,147 @@ interface WordCloudCanvasProps {
   emptyText: string;
 }
 
-interface SpherePoint {
+interface WordSpriteMeta {
   item: NebulaWordItem;
-  x: number;
-  y: number;
-  z: number;
-  baseWeight: number;
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  texture: THREE.CanvasTexture;
+  baseScaleX: number;
+  baseScaleY: number;
 }
 
-interface ProjectedNode {
-  item: NebulaWordItem;
-  sx: number;
-  sy: number;
-  z: number;
-  depth: number;
-  fontSize: number;
-  opacity: number;
+function readThemeColors() {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    primary: styles.getPropertyValue("--md-primary").trim() || "#1D5FA7",
+    onSurface: styles.getPropertyValue("--md-on-surface").trim() || "#191C22",
+    tertiary: styles.getPropertyValue("--md-tertiary").trim() || "#6D5677",
+    outline: styles.getPropertyValue("--md-outline").trim() || "#747781",
+  };
 }
 
 /**
- * Full-bleed Centered 3D Nebula Word Sphere (`NEBULA` style):
- * - Always centered exactly to its live container dimensions (`getBoundingClientRect` + `ResizeObserver`)
- * - Structured latitude rings + lightweight 2D screen-space de-overlap so words NEVER pile up or collide
- * - Smooth drag/touch inertia rotation + gentle ambient drift
+ * Renders a word once onto a high-DPI offscreen canvas texture for true WebGL 3D Sprite rendering.
+ * Perspective scaling and depth happen purely in the Three.js 3D camera/projection pipeline.
+ */
+function createWordTexture(
+  text: string,
+  color: string,
+  glowColor: string,
+  highlighted: boolean
+): { texture: THREE.CanvasTexture; aspect: number } {
+  const fontSize = 68;
+  const padX = 44;
+  const padY = 26;
+
+  const measureCanvas = document.createElement("canvas");
+  const mctx = measureCanvas.getContext("2d");
+  const font = `${highlighted ? 800 : 700} ${fontSize}px "Segoe UI Variable Display", "HarmonyOS Sans SC", "Microsoft YaHei UI", system-ui, sans-serif`;
+  let textWidth = text.length * fontSize * 0.58;
+  if (mctx) {
+    mctx.font = font;
+    textWidth = Math.ceil(mctx.measureText(text).width);
+  }
+
+  const width = Math.max(128, textWidth + padX * 2);
+  const height = fontSize + padY * 2;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, width, height);
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    if (highlighted) {
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 22;
+    } else {
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 8;
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, width / 2, height / 2 + 2);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+
+  return { texture, aspect: width / height };
+}
+
+function createStarCircleTexture(color: string): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, color);
+    grad.addColorStop(0.45, color);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildOrbitRing(radius: number, color: string, opacity: number): THREE.LineLoop {
+  const segments = 96;
+  const positions = new Float32Array(segments * 3);
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    positions[i * 3] = Math.cos(a) * radius;
+    positions[i * 3 + 1] = Math.sin(a) * radius;
+    positions[i * 3 + 2] = 0;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(color),
+    transparent: true,
+    opacity,
+  });
+  return new THREE.LineLoop(geo, mat);
+}
+
+/**
+ * True Three.js WebGL 3D Nebula Word Cloud:
+ * - Real 3D PerspectiveCamera & WebGLRenderer (no CSS font-size emulation)
+ * - Fibonacci-sphere 3D word sprites + tilted 3D orbital rings + 3D starfield dust
+ * - Smooth 3D quaternion trackball drag with inertia & wheel zoom
+ * - True 3D Raycaster picking for word focus & pronunciation playback
  */
 export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyText }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<StudyAudioController | null>(null);
-
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const [rot, setRot] = useState({ x: 0.14, y: 0.28 });
   const [selected, setSelected] = useState<NebulaWordItem | null>(null);
+  const selectedIdRef = useRef<number | null>(null);
+  const [themeVersion, setThemeVersion] = useState(0);
 
-  const velRef = useRef({ vx: 0.0004, vy: 0.0022 });
-  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; moved: boolean }>({
-    active: false,
-    lastX: 0,
-    lastY: 0,
-    moved: false,
-  });
-
-  useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setSize({ width: rect.width, height: rect.height });
-      }
-    };
-    measure();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    window.addEventListener("resize", measure);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
+  // Observe Material 3 theme attribute changes (`data-theme` / `data-accent`) so WebGL colors stay in sync
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => setThemeVersion((v) => v + 1));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-accent"],
+    });
+    return () => observer.disconnect();
   }, []);
 
-  // Distribute up to 26 words cleanly across 5 latitude bands so horizontal text has generous breathing room
-  const points: SpherePoint[] = useMemo(() => {
-    const list = words.slice(0, 26);
-    if (list.length === 0) return [];
-
-    const bands = [
-      { lat: -0.68, capacity: 4, phase: 0.35 },
-      { lat: -0.34, capacity: 6, phase: 0.9 },
-      { lat: 0.0, capacity: 6, phase: 0.15 },
-      { lat: 0.34, capacity: 6, phase: 0.65 },
-      { lat: 0.68, capacity: 4, phase: 1.2 },
-    ];
-
-    const out: SpherePoint[] = [];
-    let cursor = 0;
-    for (const band of bands) {
-      const count = Math.min(band.capacity, list.length - cursor);
-      if (count <= 0) break;
-      const ringRadius = Math.sqrt(Math.max(0.08, 1 - band.lat * band.lat));
-      for (let j = 0; j < count; j++) {
-        const item = list[cursor++];
-        const theta = band.phase + (j / count) * Math.PI * 2;
-        out.push({
-          item,
-          x: Math.cos(theta) * ringRadius,
-          y: band.lat,
-          z: Math.sin(theta) * ringRadius,
-          baseWeight: 0.92 + ((item.topicId * 13 + cursor * 7) % 24) / 100,
-        });
-      }
-    }
-    return out;
-  }, [words]);
-
   useEffect(() => {
-    if (points.length === 0) return;
-    let raf = 0;
-    const tick = () => {
-      if (!dragRef.current.active) {
-        velRef.current.vx = velRef.current.vx * 0.95 + 0.00025 * 0.05;
-        velRef.current.vy = velRef.current.vy * 0.95 + 0.002 * 0.05;
-        setRot((prev) => ({
-          x: prev.x + velRef.current.vx,
-          y: prev.y + velRef.current.vy,
-        }));
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [points.length]);
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY, moved: false };
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!dragRef.current.active) return;
-    const dx = e.clientX - dragRef.current.lastX;
-    const dy = e.clientY - dragRef.current.lastY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true;
-    dragRef.current.lastX = e.clientX;
-    dragRef.current.lastY = e.clientY;
-
-    const dRotY = dx * 0.0055;
-    const dRotX = -dy * 0.0055;
-    velRef.current = { vx: dRotX, vy: dRotY };
-    setRot((prev) => ({ x: prev.x + dRotX, y: prev.y + dRotY }));
-  };
-
-  const handlePointerUp = () => {
-    dragRef.current.active = false;
-  };
+    selectedIdRef.current = selected?.topicId ?? null;
+  }, [selected]);
 
   const playAudio = (item: NebulaWordItem) => {
     if (!item.audioUri) return;
@@ -155,82 +164,282 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
     audioRef.current.playUrl(item.audioUri);
   };
 
-  const handleSelectWord = (item: NebulaWordItem) => {
-    if (dragRef.current.moved) return;
-    setSelected(item);
-    playAudio(item);
-  };
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container || words.length === 0) return;
 
-  const projected: ProjectedNode[] = useMemo(() => {
-    if (size.width <= 0 || size.height <= 0 || points.length === 0) return [];
+    const colors = readThemeColors();
+    const scene = new THREE.Scene();
 
-    // Dead-center in the full viewport canvas (slight upward bias on mobile portrait so bottom dock doesn't cover center)
-    const isNarrow = size.width <= 820;
-    const cx = size.width / 2;
-    const cy = isNarrow ? size.height * 0.36 : size.height * 0.48;
-    const rx = Math.min(size.width * 0.42, 340);
-    const ry = Math.min(size.height * (isNarrow ? 0.28 : 0.38), 255);
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+    const camera = new THREE.PerspectiveCamera(44, initW / initH, 0.1, 100);
+    camera.position.set(0, 0, initW <= 820 ? 10.6 : 9.2);
 
-    const cosX = Math.cos(rot.x);
-    const sinX = Math.sin(rot.x);
-    const cosY = Math.cos(rot.y);
-    const sinY = Math.sin(rot.y);
-
-    const nodes: ProjectedNode[] = points.map((pt) => {
-      const x1 = pt.x * cosY - pt.z * sinY;
-      const z1 = pt.x * sinY + pt.z * cosY;
-      const y2 = pt.y * cosX - z1 * sinX;
-      const z2 = pt.y * sinX + z1 * cosX;
-
-      const depth = (z2 + 1.25) / 2.25;
-      const perspective = 1.48 / (2.48 - z2);
-      const sx = cx + x1 * rx * perspective;
-      const sy = cy + y2 * ry * perspective;
-      const fontSize = Math.max(12, Math.round((13 + depth * 11) * pt.baseWeight));
-      const opacity = Math.max(0.16, Math.min(1, 0.14 + depth * 0.9));
-
-      return { item: pt.item, sx, sy, z: z2, depth, fontSize, opacity };
-    });
-
-    // Lightweight screen-space collision avoidance (front-most words have priority, push colliding neighbors apart smoothly)
-    nodes.sort((a, b) => b.z - a.z);
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      const aw = Math.max(54, a.item.word.length * a.fontSize * 0.62) + 16;
-      const ah = a.fontSize + 14;
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        const bw = Math.max(54, b.item.word.length * b.fontSize * 0.62) + 16;
-        const bh = b.fontSize + 14;
-        const dx = b.sx - a.sx;
-        const dy = b.sy - a.sy;
-        const minDx = (aw + bw) * 0.5;
-        const minDy = (ah + bh) * 0.5;
-        if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
-          const pushY = (minDy - Math.abs(dy)) * (dy >= 0 ? 1 : -1);
-          b.sy += pushY * 0.72;
-          // Fade back-layer overlapped word slightly more for crystal clarity
-          if (b.z < a.z - 0.15) {
-            b.opacity = Math.min(b.opacity, 0.24);
-          }
-        }
-      }
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      return;
     }
 
-    // Return sorted back-to-front for DOM stacking
-    return nodes.sort((a, b) => a.z - b.z);
-  }, [points, rot, size]);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(initW, initH);
+    renderer.setClearColor(0x000000, 0);
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    container.appendChild(renderer.domElement);
 
-  const orbitSize = size.width > 0 ? Math.min(size.width * 0.76, size.height * 0.76, 540) : 360;
-  const centerTop = size.width <= 820 ? "36%" : "48%";
+    const nebulaGroup = new THREE.Group();
+    scene.add(nebulaGroup);
+
+    const updateLayoutOffset = (w: number, h: number) => {
+      const isMobile = w <= 820;
+      nebulaGroup.position.set(0, isMobile ? 0.72 : 0.08, 0);
+      camera.aspect = Math.max(0.1, w / Math.max(1, h));
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    updateLayoutOffset(initW, initH);
+
+    // 1. Subtle 3D orbital rings
+    const ringOuter = buildOrbitRing(3.65, colors.primary, 0.18);
+    ringOuter.rotation.set(Math.PI * 0.36, Math.PI * 0.12, 0);
+    nebulaGroup.add(ringOuter);
+
+    const ringInner = buildOrbitRing(2.55, colors.tertiary, 0.15);
+    ringInner.rotation.set(-Math.PI * 0.28, Math.PI * 0.42, 0);
+    nebulaGroup.add(ringInner);
+
+    // 2. Subtle 3D starfield dust inside & around the sphere
+    const starCount = 150;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const r = 1.6 + Math.random() * 2.8;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    const starTexture = createStarCircleTexture(colors.primary);
+    const starMat = new THREE.PointsMaterial({
+      size: 0.11,
+      map: starTexture,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const starPoints = new THREE.Points(starGeo, starMat);
+    nebulaGroup.add(starPoints);
+
+    // 3. True 3D Fibonacci-sphere Word Sprites
+    const displayList = words.slice(0, 34);
+    const sphereRadius = 3.15;
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const spriteMetas: WordSpriteMeta[] = [];
+
+    displayList.forEach((item, idx) => {
+      const yNorm = 1 - ((idx + 0.5) / displayList.length) * 2;
+      const rAtY = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+      const theta = goldenAngle * idx;
+
+      const isAccentWord = idx % 3 === 0;
+      const textColor = isAccentWord ? colors.primary : colors.onSurface;
+      const { texture, aspect } = createWordTexture(item.word, textColor, colors.primary, isAccentWord);
+
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        opacity: 1,
+      });
+
+      const sprite = new THREE.Sprite(material);
+      sprite.position.set(
+        Math.cos(theta) * rAtY * sphereRadius,
+        yNorm * sphereRadius,
+        Math.sin(theta) * rAtY * sphereRadius
+      );
+
+      // Fixed 3D world-space size — perspective camera handles near/far scaling naturally!
+      const baseScaleY = 0.52;
+      const baseScaleX = Math.min(2.4, baseScaleY * aspect);
+      sprite.scale.set(baseScaleX, baseScaleY, 1);
+      sprite.userData = { topicId: item.topicId };
+
+      nebulaGroup.add(sprite);
+      spriteMetas.push({ item, sprite, material, texture, baseScaleX, baseScaleY });
+    });
+
+    // Interaction state: 3D quaternion trackball drag + inertia + Raycaster picking
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const axisY = new THREE.Vector3(0, 1, 0);
+    const axisX = new THREE.Vector3(1, 0, 0);
+    const worldPos = new THREE.Vector3();
+
+    let dragging = false;
+    let moved = false;
+    let lastX = 0;
+    let lastY = 0;
+    let velX = 0.0005;
+    let velY = 0.0024;
+    let hoveredTopicId: number | null = null;
+
+    const pickSprite = (clientX: number, clientY: number): WordSpriteMeta | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(
+        spriteMetas.map((m) => m.sprite),
+        false
+      );
+      if (hits.length === 0) return null;
+      const hitSprite = hits[0].object as THREE.Sprite;
+      return spriteMetas.find((m) => m.sprite === hitSprite) ?? null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      dragging = true;
+      moved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      renderer.domElement.style.cursor = "grabbing";
+      renderer.domElement.setPointerCapture?.(e.pointerId);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (dragging) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        velY = dx * 0.0055;
+        velX = dy * 0.0055;
+        nebulaGroup.rotateOnWorldAxis(axisY, velY);
+        nebulaGroup.rotateOnWorldAxis(axisX, velX);
+      } else {
+        const hit = pickSprite(e.clientX, e.clientY);
+        hoveredTopicId = hit ? hit.item.topicId : null;
+        renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const wasMoved = moved;
+      dragging = false;
+      renderer.domElement.style.cursor = "grab";
+      if (!wasMoved) {
+        const hit = pickSprite(e.clientX, e.clientY);
+        if (hit) {
+          setSelected(hit.item);
+          playAudio(hit.item);
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      camera.position.z = Math.max(6.8, Math.min(12.2, camera.position.z + e.deltaY * 0.0035));
+    };
+
+    const dom = renderer.domElement;
+    dom.style.cursor = "grab";
+    dom.addEventListener("pointerdown", onPointerDown);
+    dom.addEventListener("pointermove", onPointerMove);
+    dom.addEventListener("pointerup", onPointerUp);
+    dom.addEventListener("pointercancel", onPointerUp);
+    dom.addEventListener("wheel", onWheel, { passive: false });
+
+    const onResize = () => {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      updateLayoutOffset(w, h);
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", onResize);
+
+    // 60/120fps WebGL render loop with smooth inertia & real 3D camera-space depth opacity
+    let rafId = 0;
+    const animate = () => {
+      if (!dragging) {
+        velX = velX * 0.95 + 0.00035 * 0.05;
+        velY = velY * 0.95 + 0.0022 * 0.05;
+        nebulaGroup.rotateOnWorldAxis(axisY, velY);
+        nebulaGroup.rotateOnWorldAxis(axisX, velX);
+      }
+
+      ringOuter.rotation.z += 0.0008;
+      ringInner.rotation.z -= 0.0011;
+
+      // Smoothly attenuate back-hemisphere sprites in real 3D world space for clear depth reading
+      const activeSel = selectedIdRef.current;
+      for (const meta of spriteMetas) {
+        meta.sprite.getWorldPosition(worldPos);
+        // z ranges roughly from -sphereRadius (back) to +sphereRadius (front)
+        const depthNorm = THREE.MathUtils.clamp(
+          (worldPos.z + sphereRadius) / (sphereRadius * 2),
+          0,
+          1
+        );
+        const isSel = activeSel === meta.item.topicId;
+        const isHover = hoveredTopicId === meta.item.topicId;
+
+        meta.material.opacity = isSel ? 1 : isHover ? Math.max(0.85, depthNorm) : 0.18 + depthNorm * 0.82;
+        const boost = isSel ? 1.24 : isHover ? 1.12 : 1.0;
+        meta.sprite.scale.set(meta.baseScaleX * boost, meta.baseScaleY * boost, 1);
+      }
+
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", onResize);
+      dom.removeEventListener("pointerdown", onPointerDown);
+      dom.removeEventListener("pointermove", onPointerMove);
+      dom.removeEventListener("pointerup", onPointerUp);
+      dom.removeEventListener("pointercancel", onPointerUp);
+      dom.removeEventListener("wheel", onWheel);
+
+      for (const meta of spriteMetas) {
+        meta.material.dispose();
+        meta.texture.dispose();
+      }
+      starGeo.dispose();
+      starMat.dispose();
+      starTexture.dispose();
+      ringOuter.geometry.dispose();
+      (ringOuter.material as THREE.Material).dispose();
+      ringInner.geometry.dispose();
+      (ringInner.material as THREE.Material).dispose();
+      renderer.dispose();
+      if (dom.parentNode === container) {
+        container.removeChild(dom);
+      }
+    };
+  }, [words, themeVersion]);
 
   return (
     <div
-      ref={containerRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
       style={{
         position: "absolute",
         inset: 0,
@@ -238,101 +447,38 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
         height: "100%",
         overflow: "hidden",
         touchAction: "none",
-        cursor: dragRef.current.active ? "grabbing" : "grab",
-        background: `radial-gradient(circle at 50% ${centerTop}, color-mix(in srgb, var(--md-primary) 16%, transparent) 0%, color-mix(in srgb, var(--md-tertiary) 7%, transparent) 38%, transparent 72%)`,
+        background:
+          "radial-gradient(circle at 50% 48%, color-mix(in srgb, var(--md-primary) 13%, transparent) 0%, color-mix(in srgb, var(--md-tertiary) 6%, transparent) 38%, transparent 72%)",
       }}
     >
-      {/* Centered Ambient Orbital Rings */}
       <div
-        aria-hidden="true"
+        ref={mountRef}
         style={{
           position: "absolute",
-          left: "50%",
-          top: centerTop,
-          width: orbitSize,
-          height: orbitSize,
-          transform: "translate(-50%, -50%)",
-          borderRadius: "50%",
-          border: "1px solid color-mix(in srgb, var(--md-primary) 14%, transparent)",
-          pointerEvents: "none",
-        }}
-      />
-      <div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          left: "50%",
-          top: centerTop,
-          width: orbitSize * 0.64,
-          height: orbitSize * 0.64,
-          transform: "translate(-50%, -50%)",
-          borderRadius: "50%",
-          border: "1px dashed color-mix(in srgb, var(--md-outline) 18%, transparent)",
-          pointerEvents: "none",
+          inset: 0,
+          width: "100%",
+          height: "100%",
         }}
       />
 
-      {words.length === 0 ? (
+      {words.length === 0 && (
         <div
           style={{
             position: "absolute",
             left: "50%",
-            top: centerTop,
+            top: "46%",
             transform: "translate(-50%, -50%)",
             color: "var(--md-on-surface-variant)",
             fontSize: 14,
+            pointerEvents: "none",
           }}
         >
           {emptyText}
         </div>
-      ) : (
-        projected.map((node) => {
-          const isSelected = selected?.topicId === node.item.topicId;
-          const isNear = node.depth > 0.72;
-          return (
-            <button
-              key={node.item.topicId}
-              type="button"
-              onClick={(ev) => {
-                ev.stopPropagation();
-                handleSelectWord(node.item);
-              }}
-              style={{
-                position: "absolute",
-                left: 0,
-                top: 0,
-                transform: `translate3d(${node.sx}px, ${node.sy}px, 0) translate(-50%, -50%)`,
-                border: "none",
-                background: isSelected ? "var(--md-primary-container)" : "transparent",
-                color: isSelected
-                  ? "var(--md-on-primary-container)"
-                  : isNear
-                    ? "var(--md-primary)"
-                    : "var(--md-on-surface)",
-                fontSize: node.fontSize,
-                fontWeight: isSelected || isNear ? 800 : 600,
-                letterSpacing: "-0.01em",
-                opacity: isSelected ? 1 : node.opacity,
-                padding: isSelected ? "5px 14px" : "2px 6px",
-                borderRadius: "var(--md-radius-pill)",
-                whiteSpace: "nowrap",
-                cursor: "pointer",
-                textShadow: isNear
-                  ? "0 0 18px color-mix(in srgb, var(--md-primary) 26%, transparent)"
-                  : "none",
-                zIndex: isSelected ? 100 : Math.round(node.depth * 40),
-              }}
-            >
-              {node.item.word}
-            </button>
-          );
-        })
       )}
 
-      {/* Floating Word Meaning Pill at Top-Center when user taps any word in the Nebula */}
       {selected && (
         <div
-          onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: "absolute",
             left: "50%",
