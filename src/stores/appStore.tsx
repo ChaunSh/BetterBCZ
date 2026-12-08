@@ -14,6 +14,7 @@ import { applyThemeTokens } from "../theme/tokens";
 import { mergeWithDefaultBindings, type ShortcutMap } from "../input/inputMap";
 import type { StudyMode } from "../core/study/sessionMachine";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "../core/study/winStreak";
+import { clearAllStudyCheckpoints } from "../core/study/sessionPersistence";
 
 export type NavTab = "home" | "wordbooks" | "training" | "stats" | "settings";
 
@@ -318,6 +319,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(async () => {
     await tauriApi.logout();
+    clearAllStudyCheckpoints();
     setSession((prev) =>
       prev
         ? { ...prev, loggedIn: false, uniqueId: null, phoneMasked: null }

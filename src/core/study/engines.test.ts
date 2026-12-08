@@ -16,6 +16,12 @@ import { evaluateWikiModuleAccess, getCardPointSceneKey } from "../wiki/entitlem
 import { resolveQuizLayout } from "./quizLayout";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "./winStreak";
 import { selectStudyBatch } from "./wordQueueSelector";
+import {
+  clearStudyCheckpoint,
+  loadStudyCheckpoint,
+  saveStudyCheckpoint,
+  summarizeCheckpointProgress,
+} from "./sessionPersistence";
 
 function sampleCard(topicId: number, word: string): StudyWordCard {
   return {
@@ -240,5 +246,72 @@ describe("Core Study Engines", () => {
       nowSec: 2_100_000_000,
     });
     expect(reviewBatch.map((w) => w.topicId)).toEqual([100, 101, 102, 103, 104]);
+  });
+
+  it("saves, resumes, expires next day, and clears mid-round study checkpoints", () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      get length() { return store.size; },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => { store.clear(); },
+    };
+    (globalThis as unknown as { localStorage: typeof mockStorage }).localStorage = mockStorage;
+
+    const today = new Date(2026, 11, 9, 10, 0, 0);
+    const tomorrow = new Date(2026, 11, 10, 9, 0, 0);
+    const words = [sampleCard(1, "alpha"), sampleCard(2, "beta")];
+    let sess = createStudySession("new", words, today.getTime());
+    sess = submitAnswer(sess, true, 1, today.getTime() + 1000);
+    sess = advanceToNextWord(sess, today.getTime() + 2000);
+
+    const saved = saveStudyCheckpoint(
+      42,
+      {
+        bookId: 99,
+        mode: "new",
+        state: sess,
+        roundMeta: { roundId: "r-123", version: 7 },
+        useGameSync: true,
+        gameRecordVersion: 7,
+        previousWord: words[0],
+        prevGameRecords: [],
+        wordTags: [[1, 1], [2, 1]],
+      },
+      today
+    );
+    expect(saved).toBe(true);
+
+    const resumed = loadStudyCheckpoint(42, 99, "new", today);
+    expect(resumed).not.toBeNull();
+    expect(resumed?.state.currentIndex).toBe(1);
+    expect(resumed?.state.stats[1].stagesPassed).toBe(1);
+    expect(resumed?.roundMeta?.roundId).toBe("r-123");
+    expect(resumed?.previousWord?.word).toBe("alpha");
+    expect(summarizeCheckpointProgress(resumed)).toEqual({ mastered: 0, total: 2, attempts: 1 });
+
+    // Next calendar day automatically expires the stale checkpoint
+    expect(loadStudyCheckpoint(42, 99, "new", tomorrow)).toBeNull();
+
+    // Explicit clear removes checkpoint cleanly
+    saveStudyCheckpoint(
+      42,
+      {
+        bookId: 99,
+        mode: "new",
+        state: sess,
+        roundMeta: null,
+        useGameSync: false,
+        gameRecordVersion: 0,
+        previousWord: null,
+        prevGameRecords: [],
+        wordTags: [],
+      },
+      today
+    );
+    clearStudyCheckpoint(42, 99, "new");
+    expect(loadStudyCheckpoint(42, 99, "new", today)).toBeNull();
   });
 });

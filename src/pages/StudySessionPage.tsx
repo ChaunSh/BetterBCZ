@@ -52,6 +52,11 @@ import {
   type QuizLayoutPreference,
 } from "../core/study/quizLayout";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "../core/study/winStreak";
+import {
+  clearStudyCheckpoint,
+  loadStudyCheckpoint,
+  saveStudyCheckpoint,
+} from "../core/study/sessionPersistence";
 import { isEditableTarget, resolveActionForEvent } from "../input/inputMap";
 import { WordDetailPanel } from "../components/WordDetailPanel";
 
@@ -155,13 +160,43 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     saveQuizLayoutPreference(next);
   };
 
-  // Prepare real study queue from Baicizhan official RPCs (WordListWordMetaV3/V2 + TopicResourceV2 + ZPK)
+  const isCustomDrill = Boolean(launch.customTopicIds && launch.customTopicIds.length > 0);
+
+  // Prepare real study queue — or seamlessly resume unfinished mid-round checkpoint (#resume)
   useEffect(() => {
     let alive = true;
     (async () => {
       setLoading(true);
       setLoadError(null);
       try {
+        if (!isCustomDrill) {
+          const saved = loadStudyCheckpoint(session?.uniqueId, launch.bookId, launch.mode);
+          if (saved && saved.state.queue.length > 0 && saved.state.stage !== "settlement") {
+            let resumedState = saved.state;
+            let resumedPrev = saved.previousWord;
+            // If exited while viewing wiki feedback after answering, advance smoothly to the next quiz word
+            if (resumedState.stage === "wiki") {
+              const justAnswered = currentWord(resumedState);
+              if (justAnswered) resumedPrev = justAnswered;
+              resumedState = advanceToNextWord(resumedState);
+            }
+            if (resumedState.stage !== "settlement") {
+              prevGameRecordsRef.current = new Map(saved.prevGameRecords);
+              wordTagMapRef.current = new Map(saved.wordTags);
+              if (alive) {
+                setRoundMeta(saved.roundMeta);
+                setUseGameSync(saved.useGameSync);
+                setGameRecordVersion(saved.gameRecordVersion);
+                setPreviousWord(resumedPrev);
+                setState(resumedState);
+                setLoading(false);
+              }
+              return;
+            }
+            clearStudyCheckpoint(session?.uniqueId, launch.bookId, launch.mode);
+          }
+        }
+
         const [roadmap, learned, gameRecResp, gameRoadmapResp, bookMetaV3] = await Promise.all([
           tauriApi.getRoadmapV2(launch.bookId),
           tauriApi.getLearnedWords(launch.bookId).catch(() => [] as UserLearnedWordInfo[]),
@@ -541,6 +576,38 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
       playWordAudioFor(activeWord);
     }
   }, [state?.stage, state?.currentIndex, activeWord?.topicId, activeVariant]);
+
+  // Continuously checkpoint unfinished round progress so mid-round exit (or app close) resumes seamlessly
+  useEffect(() => {
+    if (isCustomDrill || !state) return;
+    if (state.stage === "settlement") {
+      clearStudyCheckpoint(session?.uniqueId, launch.bookId, launch.mode);
+      return;
+    }
+    if (state.totalAttempts > 0 || state.currentIndex > 0) {
+      saveStudyCheckpoint(session?.uniqueId, {
+        bookId: launch.bookId,
+        mode: launch.mode,
+        state,
+        roundMeta,
+        useGameSync,
+        gameRecordVersion,
+        previousWord,
+        prevGameRecords: Array.from(prevGameRecordsRef.current.entries()),
+        wordTags: Array.from(wordTagMapRef.current.entries()),
+      });
+    }
+  }, [
+    isCustomDrill,
+    session?.uniqueId,
+    launch.bookId,
+    launch.mode,
+    state,
+    roundMeta,
+    useGameSync,
+    gameRecordVersion,
+    previousWord,
+  ]);
 
   // Play settlement fanfare & submit study records to official Baicizhan server
   useEffect(() => {

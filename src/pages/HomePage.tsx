@@ -15,10 +15,15 @@ import { useAppStore } from "../stores/appStore";
 import { tauriApi } from "../services/tauriApi";
 import { WordCloudCanvas, type NebulaWordItem } from "../components/WordCloudCanvas";
 import { formatWinStreakDate } from "../core/study/winStreak";
+import {
+  loadStudyCheckpoint,
+  summarizeCheckpointProgress,
+} from "../core/study/sessionPersistence";
 
 export const HomePage: React.FC = () => {
   const { t } = useI18n();
   const {
+    session,
     activeBookId,
     booksById,
     studyHome,
@@ -125,6 +130,12 @@ export const HomePage: React.FC = () => {
       winStreak.winStreakDays > 0 &&
       winStreak.latestWinStreakDate === formatWinStreakDate()
   );
+  const savedNewProgress = activeBookId
+    ? summarizeCheckpointProgress(loadStudyCheckpoint(session?.uniqueId, activeBookId, "new"))
+    : null;
+  const savedReviewProgress = activeBookId
+    ? summarizeCheckpointProgress(loadStudyCheckpoint(session?.uniqueId, activeBookId, "review"))
+    : null;
 
   return (
     <div className="home-canvas-stage">
@@ -248,7 +259,10 @@ export const HomePage: React.FC = () => {
               style={{ width: "100%" }}
               onClick={() => launchStudy({ mode: "new", bookId: activeBookId })}
             >
-              <Play size={18} /> {t.home.startStudy}
+              <Play size={18} />{" "}
+              {savedNewProgress && savedNewProgress.attempts > 0
+                ? `继续学习（已掌握 ${savedNewProgress.mastered}/${savedNewProgress.total} 词）`
+                : t.home.startStudy}
             </button>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
@@ -258,7 +272,8 @@ export const HomePage: React.FC = () => {
                 style={{ padding: "10px 8px", fontSize: 13 }}
                 onClick={() => launchStudy({ mode: "review", bookId: activeBookId })}
               >
-                <RotateCcw size={14} /> 复习
+                <RotateCcw size={14} />{" "}
+                {savedReviewProgress && savedReviewProgress.attempts > 0 ? "继续复习" : "复习"}
               </button>
               <button
                 type="button"
