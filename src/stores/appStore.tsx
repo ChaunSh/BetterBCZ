@@ -11,7 +11,11 @@ import {
   type WinStreakStatus,
 } from "../services/tauriApi";
 import { applyThemeTokens } from "../theme/tokens";
-import { mergeWithDefaultBindings, type ShortcutMap } from "../input/inputMap";
+import {
+  mergeWithDefaultBindings,
+  mergeWithDefaultGamepadBindings,
+  type ShortcutMap,
+} from "../input/inputMap";
 import type { StudyMode } from "../core/study/sessionMachine";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "../core/study/winStreak";
 import { clearAllStudyCheckpoints } from "../core/study/sessionPersistence";
@@ -31,6 +35,7 @@ interface AppContextValue {
   profile: UserProfile | null;
   settings: AppSettings | null;
   shortcuts: ShortcutMap;
+  gamepadShortcuts: ShortcutMap;
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
   activeBookId: number | null;
@@ -76,6 +81,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeStudy, setActiveStudy] = useState<ActiveStudyLaunch | null>(null);
 
   const shortcuts = mergeWithDefaultBindings(settings?.shortcuts);
+  const gamepadShortcuts = mergeWithDefaultGamepadBindings(settings?.gamepadShortcuts);
 
   useEffect(() => {
     if (!settings) return;
@@ -354,6 +360,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         profile,
         settings,
         shortcuts,
+        gamepadShortcuts,
         activeTab,
         setActiveTab,
         activeBookId,

@@ -96,6 +96,8 @@ pub struct AppSettings {
     pub android_dynamic_color: bool, // default true on Android 12+
     pub locale: String,              // "zh-CN"
     pub shortcuts: HashMap<String, String>,
+    #[serde(default)]
+    pub gamepad_shortcuts: HashMap<String, String>,
     pub github_repo_url: String,     // initial empty per PART 12.1
     pub github_client_id: String,    // public GitHub App Client ID (never a secret)
     pub reminder: ReminderSettings,
@@ -116,6 +118,7 @@ impl Default for AppSettings {
             android_dynamic_color: true,
             locale: "zh-CN".to_string(),
             shortcuts: HashMap::new(),
+            gamepad_shortcuts: HashMap::new(),
             github_repo_url: String::new(),
             github_client_id: String::new(),
             reminder: ReminderSettings::default(),

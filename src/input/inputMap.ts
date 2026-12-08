@@ -58,12 +58,120 @@ export const DEFAULT_KEYBOARD_BINDINGS: Record<SemanticAction, string> = {
   EXIT_SESSION: "Ctrl+W",
 };
 
-/** Reserved interface for future Gamepad integration (PART 3.2 & PART 15). */
 export interface GamepadBinding {
   action: SemanticAction;
   buttonIndex?: number;
   axisIndex?: number;
   axisDirection?: -1 | 1;
+}
+
+/** Canonical XInput / W3C Standard Gamepad button codes shared by Windows XInput & Android WebView. */
+export type GamepadButtonCode =
+  | "A"
+  | "B"
+  | "X"
+  | "Y"
+  | "LB"
+  | "RB"
+  | "LT"
+  | "RT"
+  | "Back"
+  | "Start"
+  | "LS"
+  | "RS"
+  | "DPadUp"
+  | "DPadDown"
+  | "DPadLeft"
+  | "DPadRight";
+
+export const STANDARD_GAMEPAD_INDEX_TO_CODE: readonly GamepadButtonCode[] = [
+  "A",
+  "B",
+  "X",
+  "Y",
+  "LB",
+  "RB",
+  "LT",
+  "RT",
+  "Back",
+  "Start",
+  "LS",
+  "RS",
+  "DPadUp",
+  "DPadDown",
+  "DPadLeft",
+  "DPadRight",
+] as const;
+
+export const GAMEPAD_BUTTON_LABELS: Record<GamepadButtonCode, string> = {
+  A: "A",
+  B: "B",
+  X: "X",
+  Y: "Y",
+  LB: "LB",
+  RB: "RB",
+  LT: "LT",
+  RT: "RT",
+  Back: "View",
+  Start: "Menu",
+  LS: "LS",
+  RS: "RS",
+  DPadUp: "↑",
+  DPadDown: "↓",
+  DPadLeft: "←",
+  DPadRight: "→",
+};
+
+/** Ergonomic zero-conflict default XInput / Standard Gamepad bindings for Windows & Android. */
+export const DEFAULT_GAMEPAD_BINDINGS: Record<SemanticAction, string> = {
+  SELECT_1: "DPadUp",
+  SELECT_2: "DPadRight",
+  SELECT_3: "DPadDown",
+  SELECT_4: "DPadLeft",
+  CONFIRM: "A",
+  CANCEL: "B",
+  KILL_WORD: "X",
+  HINT: "Y",
+  REPLAY_AUDIO: "LB",
+  NEXT: "RB",
+  REPLAY_SENTENCE: "LT",
+  SHOW_DETAIL: "RT",
+  PREVIOUS: "Back",
+  PAUSE: "LS",
+  EXIT_SESSION: "Start",
+};
+
+export function formatGamepadButtonLabel(code?: string | null): string {
+  if (!code) return "";
+  return (GAMEPAD_BUTTON_LABELS as Record<string, string>)[code] ?? code;
+}
+
+export function mergeWithDefaultGamepadBindings(
+  saved?: Record<string, string> | null
+): ShortcutMap {
+  const merged: ShortcutMap = { ...DEFAULT_GAMEPAD_BINDINGS };
+  if (!saved) return merged;
+  for (const action of ALL_SEMANTIC_ACTIONS) {
+    if (Object.prototype.hasOwnProperty.call(saved, action)) {
+      merged[action] = saved[action] ?? "";
+    }
+  }
+  return merged;
+}
+
+export function resolveActionForGamepadButton(
+  bindings: ShortcutMap,
+  buttonCode: string
+): SemanticAction | null {
+  const normalized = buttonCode.trim().toLowerCase();
+  if (!normalized) return null;
+  for (const action of ALL_SEMANTIC_ACTIONS) {
+    const bound = bindings[action];
+    if (bound && bound.toLowerCase() === normalized) {
+      return action;
+    }
+  }
+  return null;
 }
 
 /** Reserved interface for future haptics / audio / visual input feedback hooks. */

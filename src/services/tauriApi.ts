@@ -466,12 +466,19 @@ export interface AppSettings {
   androidDynamicColor: boolean;
   locale: string;
   shortcuts: Record<string, string>;
+  gamepadShortcuts?: Record<string, string>;
   githubRepoUrl: string;
   githubClientId: string;
   reminder: ReminderSettings;
   voiceVolume: number;
   sfxVolume: number;
   confirmBeforeKill: boolean;
+}
+
+export interface XInputStatus {
+  nativeSupported: boolean;
+  connectedCount: number;
+  connectedSlots: number[];
 }
 
 export interface LogEntry {
@@ -686,5 +693,6 @@ export const tauriApi = {
     invoke<ReleaseDownloadResult>("github_download_asset", { asset, clientId }),
   onGithubDownloadProgress: (cb: (p: ReleaseDownloadProgress) => void): Promise<UnlistenFn> =>
     listen<ReleaseDownloadProgress>("github-download-progress", (e) => cb(e.payload)),
+  getXInputStatus: () => invoke<XInputStatus>("gamepad_get_xinput_status"),
   openPathOrUrl: (target: string) => invoke<void>("system_open_path_or_url", { target }),
 };

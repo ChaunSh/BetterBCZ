@@ -57,7 +57,14 @@ import {
   loadStudyCheckpoint,
   saveStudyCheckpoint,
 } from "../core/study/sessionPersistence";
-import { isEditableTarget, resolveActionForEvent } from "../input/inputMap";
+import {
+  formatGamepadButtonLabel,
+  isEditableTarget,
+  resolveActionForEvent,
+  resolveActionForGamepadButton,
+  type SemanticAction,
+} from "../input/inputMap";
+import { gamepadEngine, type GamepadConnectionSnapshot } from "../input/gamepadEngine";
 import { WordDetailPanel } from "../components/WordDetailPanel";
 
 interface StudySessionPageProps {
@@ -89,6 +96,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     settings,
     updateSettings,
     shortcuts,
+    gamepadShortcuts,
     entitlements,
     selectedPlans,
     studyHome,
@@ -96,6 +104,12 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     setWinStreak,
     closeStudy,
   } = useAppStore();
+
+  const [gamepadStatus, setGamepadStatus] = useState<GamepadConnectionSnapshot>(() =>
+    gamepadEngine.getStatus()
+  );
+  useEffect(() => gamepadEngine.subscribeStatus(setGamepadStatus), []);
+  const hasGamepad = gamepadStatus.connectedCount > 0;
 
   const [state, setState] = useState<StudySessionState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -833,56 +847,63 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     }
   };
 
-  // Unified semantic keyboard shortcut handler
-  useEffect(() => {
-    const onKeyDown = (ev: KeyboardEvent) => {
-      const action = resolveActionForEvent(shortcuts, ev);
-      if (!action) return;
-
-      if (isEditableTarget(ev.target) && action !== "CONFIRM" && action !== "CANCEL") {
-        return;
-      }
-
+  // Unified semantic action dispatcher shared by Keyboard AND Gamepad (XInput + Standard) on Windows & Android
+  const dispatchSemanticAction = useCallback(
+    (action: SemanticAction): boolean => {
       if (showPrevDetail) {
-        if (action === "CANCEL" || ev.key === "Escape") {
-          ev.preventDefault();
+        if (action === "CANCEL" || action === "PREVIOUS" || action === "SHOW_DETAIL") {
           setShowPrevDetail(false);
+          return true;
         }
-        return;
+        if (action === "REPLAY_AUDIO" && previousWord) {
+          playWordAudioFor(previousWord);
+          return true;
+        }
+        if (action === "REPLAY_SENTENCE" && previousWord) {
+          playSentenceAudioFor(previousWord);
+          return true;
+        }
+        return false;
       }
 
       if (showKillConfirm) {
         if (action === "CONFIRM") {
-          ev.preventDefault();
           handleConfirmKill();
-        } else if (action === "CANCEL") {
-          ev.preventDefault();
-          setShowKillConfirm(false);
+          return true;
         }
-        return;
+        if (action === "CANCEL") {
+          setShowKillConfirm(false);
+          return true;
+        }
+        return false;
       }
 
-      if (!state) return;
+      if (!state) return false;
 
       if (action === "EXIT_SESSION") {
-        ev.preventDefault();
         closeStudy(true);
-        return;
+        return true;
+      }
+      if (action === "PAUSE") {
+        setSfxEnabled((v) => !v);
+        return true;
       }
       if (action === "REPLAY_AUDIO") {
-        ev.preventDefault();
         playWordAudio();
-        return;
+        return true;
       }
       if (action === "REPLAY_SENTENCE") {
-        ev.preventDefault();
         playSentenceAudio();
-        return;
+        return true;
+      }
+      if ((action === "PREVIOUS" || action === "SHOW_DETAIL") && previousWord && state.stage !== "settlement") {
+        handleOpenPrevDetail();
+        return true;
       }
 
       if (state.stage === "quiz" && activeWord) {
         if (launch.mode !== "spell") {
-          const idxMap: Partial<Record<typeof action, number>> = {
+          const idxMap: Partial<Record<SemanticAction, number>> = {
             SELECT_1: 0,
             SELECT_2: 1,
             SELECT_3: 2,
@@ -890,48 +911,86 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           };
           const optIdx = idxMap[action];
           if (optIdx !== undefined && activeWord.options[optIdx]) {
-            ev.preventDefault();
             handleSelectOption(activeWord.options[optIdx]);
-            return;
+            return true;
           }
         } else if (action === "CONFIRM") {
-          ev.preventDefault();
           handleSubmitSpell();
-          return;
+          return true;
         }
         if (action === "HINT") {
-          ev.preventDefault();
           setState((p) => (p ? revealNextHint(p) : p));
-        } else if (action === "KILL_WORD") {
-          ev.preventDefault();
+          return true;
+        }
+        if (action === "KILL_WORD") {
           handleRequestKill();
+          return true;
         }
       } else if (state.stage === "wiki") {
         if (action === "NEXT" || action === "CONFIRM") {
-          ev.preventDefault();
           handleAdvance();
+          return true;
         }
+      } else if (state.stage === "settlement") {
+        if (action === "CONFIRM" || action === "CANCEL") {
+          closeStudy(true);
+          return true;
+        }
+      }
+      return false;
+    },
+    [
+      showPrevDetail,
+      showKillConfirm,
+      state,
+      activeWord,
+      previousWord,
+      launch.mode,
+      closeStudy,
+      playWordAudio,
+      playSentenceAudio,
+      playWordAudioFor,
+      playSentenceAudioFor,
+      handleSelectOption,
+      handleSubmitSpell,
+      handleAdvance,
+      handleConfirmKill,
+      handleRequestKill,
+      handleOpenPrevDetail,
+    ]
+  );
+
+  // Keyboard listener (works on BOTH Windows & Android physical/Bluetooth keyboards)
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (showPrevDetail && ev.key === "Escape") {
+        ev.preventDefault();
+        setShowPrevDetail(false);
+        return;
+      }
+      const action = resolveActionForEvent(shortcuts, ev);
+      if (!action) return;
+      if (isEditableTarget(ev.target) && action !== "CONFIRM" && action !== "CANCEL") {
+        return;
+      }
+      if (dispatchSemanticAction(action)) {
+        ev.preventDefault();
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    shortcuts,
-    state,
-    activeWord,
-    showKillConfirm,
-    showPrevDetail,
-    launch.mode,
-    closeStudy,
-    playWordAudio,
-    playSentenceAudio,
-    handleSelectOption,
-    handleSubmitSpell,
-    handleAdvance,
-    handleConfirmKill,
-    handleRequestKill,
-  ]);
+  }, [shortcuts, showPrevDetail, dispatchSemanticAction]);
+
+  // Gamepad listener (XInput on Windows + W3C Standard Gamepad on Android & Windows)
+  useEffect(() => {
+    return gamepadEngine.subscribeButton((buttonCode) => {
+      const action = resolveActionForGamepadButton(gamepadShortcuts, buttonCode);
+      if (action) {
+        dispatchSemanticAction(action);
+      }
+    });
+  }, [gamepadShortcuts, dispatchSemanticAction]);
 
   const uniqueWordCount = useMemo(() => (state ? Object.keys(state.stats).length : 0), [state]);
   const completedWordCount = useMemo(() => {
@@ -1341,7 +1400,10 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   }
                 >
                   {activeWord.options.map((opt, idx) => {
-                    const kbdKey = shortcuts[`SELECT_${idx + 1}` as keyof typeof shortcuts];
+                    const slotKey = `SELECT_${idx + 1}` as SemanticAction;
+                    const kbdKey = shortcuts[slotKey];
+                    const gpKey = hasGamepad ? formatGamepadButtonLabel(gamepadShortcuts[slotKey]) : "";
+                    const badgeText = gpKey ? `${kbdKey || idx + 1} / ${gpKey}` : kbdKey || String(idx + 1);
                     const optionText =
                       activeVariant === "cn_to_word" ? opt.wordLabel || opt.label : opt.label;
                     return (
@@ -1351,7 +1413,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                         className="quiz-option-card"
                         onClick={() => handleSelectOption(opt)}
                       >
-                        <span className="quiz-option-kbd">{kbdKey || idx + 1}</span>
+                        <span className="quiz-option-kbd">{badgeText}</span>
                         <div
                           style={{
                             fontSize: activeVariant === "cn_to_word" ? 19 : 16,

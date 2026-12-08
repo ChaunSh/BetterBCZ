@@ -6,6 +6,7 @@ pub mod reminder;
 pub mod storage;
 pub mod thrift;
 pub mod webview;
+pub mod xinput;
 pub mod zpk;
 
 use commands::AppState;
@@ -31,6 +32,7 @@ pub fn run() {
             let app_state = AppState::initialize()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(app_state);
+            xinput::spawn_xinput_listener(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -114,6 +116,7 @@ pub fn run() {
             commands::github_revoke_auth,
             commands::github_fetch_releases,
             commands::github_download_asset,
+            commands::gamepad_get_xinput_status,
             commands::system_open_path_or_url,
         ])
         .run(tauri::generate_context!())

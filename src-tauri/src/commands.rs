@@ -17,6 +17,7 @@ use crate::thrift::http::{RpcError, ThriftHttpClient};
 use crate::webview::{
     self, OfficialWebViewLaunchRequest, OfficialWebViewLaunchResult, TOGETHER_STUDY_URL,
 };
+use crate::xinput;
 use serde::Serialize;
 use std::sync::RwLock;
 use tauri::{AppHandle, Emitter, State};
@@ -1047,6 +1048,11 @@ pub async fn github_download_asset(
         );
     })
     .await
+}
+
+#[tauri::command]
+pub fn gamepad_get_xinput_status() -> xinput::XInputStatus {
+    xinput::current_status()
 }
 
 #[tauri::command]

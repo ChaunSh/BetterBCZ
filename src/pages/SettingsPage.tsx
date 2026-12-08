@@ -40,21 +40,29 @@ import {
 } from "../theme/tokens";
 import {
   ALL_SEMANTIC_ACTIONS,
+  DEFAULT_GAMEPAD_BINDINGS,
   DEFAULT_KEYBOARD_BINDINGS,
+  formatGamepadButtonLabel,
   normalizeKeyCombo,
   updateShortcutBinding,
   type SemanticAction,
 } from "../input/inputMap";
+import { gamepadEngine, type GamepadConnectionSnapshot } from "../input/gamepadEngine";
 
 export const SettingsPage: React.FC = () => {
   const { t, fmt } = useI18n();
-  const { session, profile, settings, shortcuts, updateSettings, logout } = useAppStore();
+  const { session, profile, settings, shortcuts, gamepadShortcuts, updateSettings, logout } = useAppStore();
 
   const isAndroid = session?.platform === "android";
 
-  // Shortcut recorder state
+  // Keyboard & Gamepad shortcut recorder state (works on BOTH Windows & Android!)
   const [recordingAction, setRecordingAction] = useState<SemanticAction | null>(null);
   const [shortcutConflict, setShortcutConflict] = useState<string | null>(null);
+  const [recordingGamepadAction, setRecordingGamepadAction] = useState<SemanticAction | null>(null);
+  const [gamepadConflict, setGamepadConflict] = useState<string | null>(null);
+  const [gamepadStatus, setGamepadStatus] = useState<GamepadConnectionSnapshot>(() =>
+    gamepadEngine.getStatus()
+  );
 
   // Android reminder state
   const [reminderStatus, setReminderStatus] = useState<ReminderPlatformStatus | null>(null);
@@ -130,6 +138,34 @@ export const SettingsPage: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recordingAction, settings, shortcuts, updateSettings, fmt, t]);
 
+  // Live gamepad connection status & button recorder (XInput on Windows + W3C Gamepad on Android/Windows)
+  useEffect(() => {
+    return gamepadEngine.subscribeStatus(setGamepadStatus);
+  }, []);
+
+  useEffect(() => {
+    if (!recordingGamepadAction || !settings) return;
+    return gamepadEngine.subscribeButton((buttonCode) => {
+      const { next, conflict } = updateShortcutBinding(
+        gamepadShortcuts,
+        recordingGamepadAction,
+        buttonCode
+      );
+      if (conflict.hasConflict && conflict.conflictingAction) {
+        setGamepadConflict(
+          fmt(t.settings.conflictWarning, {
+            key: formatGamepadButtonLabel(buttonCode),
+            action: t.actions[conflict.conflictingAction],
+          })
+        );
+        return;
+      }
+      setGamepadConflict(null);
+      setRecordingGamepadAction(null);
+      updateSettings({ ...settings, gamepadShortcuts: next });
+    });
+  }, [recordingGamepadAction, settings, gamepadShortcuts, updateSettings, fmt, t]);
+
   if (!settings) return null;
 
   const handleClearShortcut = async (action: SemanticAction) => {
@@ -141,6 +177,17 @@ export const SettingsPage: React.FC = () => {
   const handleResetShortcuts = async () => {
     setShortcutConflict(null);
     await updateSettings({ ...settings, shortcuts: { ...DEFAULT_KEYBOARD_BINDINGS } });
+  };
+
+  const handleClearGamepadShortcut = async (action: SemanticAction) => {
+    const next = { ...gamepadShortcuts, [action]: "" };
+    setGamepadConflict(null);
+    await updateSettings({ ...settings, gamepadShortcuts: next });
+  };
+
+  const handleResetGamepadShortcuts = async () => {
+    setGamepadConflict(null);
+    await updateSettings({ ...settings, gamepadShortcuts: { ...DEFAULT_GAMEPAD_BINDINGS } });
   };
 
   const handleToggleReminder = async (enabled: boolean, hour?: number, minute?: number) => {
@@ -431,79 +478,160 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* Windows Shortcuts & Reserved Gamepad Slot */}
-      {!isAndroid && (
-        <section className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="flex-between flex-wrap">
-            <div>
-              <h2 className="section-title" style={{ margin: 0 }}>
-                <Keyboard size={18} /> {t.settings.sectionShortcuts}
-              </h2>
-              <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--md-on-surface-variant)" }}>
-                {t.settings.shortcutsDesc}
-              </p>
-            </div>
-            <button type="button" className="m3-btn m3-btn-outlined" onClick={handleResetShortcuts}>
-              <RotateCcw size={14} /> {t.settings.resetAllShortcuts}
-            </button>
+      {/* Keyboard & Gamepad (XInput + Standard) Shortcuts — Supported on BOTH Windows & Android */}
+      <section className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="flex-between flex-wrap">
+          <div>
+            <h2 className="section-title" style={{ margin: 0 }}>
+              <Keyboard size={18} /> {t.settings.sectionShortcuts}（Windows / 安卓通用）
+            </h2>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--md-on-surface-variant)" }}>
+              同时支持 Windows 与安卓外接/蓝牙键盘，点击对应动作即可重新录制按键。
+            </p>
           </div>
+          <button type="button" className="m3-btn m3-btn-outlined" onClick={handleResetShortcuts}>
+            <RotateCcw size={14} /> {t.settings.resetAllShortcuts}
+          </button>
+        </div>
 
-          {shortcutConflict && <div className="m3-banner m3-banner-error">{shortcutConflict}</div>}
+        {shortcutConflict && <div className="m3-banner m3-banner-error">{shortcutConflict}</div>}
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
-              gap: 10,
-            }}
-          >
-            {ALL_SEMANTIC_ACTIONS.map((action) => {
-              const isRecording = recordingAction === action;
-              return (
-                <div
-                  key={action}
-                  className="flex-between"
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <span style={{ fontSize: 13 }}>{t.actions[action]}</span>
-                  <div className="flex-row" style={{ gap: 6 }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+            gap: 10,
+          }}
+        >
+          {ALL_SEMANTIC_ACTIONS.map((action) => {
+            const isRecording = recordingAction === action;
+            return (
+              <div
+                key={action}
+                className="flex-between"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "var(--md-radius-md)",
+                  background: "var(--md-surface-container)",
+                }}
+              >
+                <span style={{ fontSize: 13 }}>{t.actions[action]}</span>
+                <div className="flex-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`m3-btn ${isRecording ? "m3-btn-filled" : "m3-btn-tonal"}`}
+                    style={{ padding: "5px 12px", fontSize: 12 }}
+                    onClick={() => {
+                      setRecordingGamepadAction(null);
+                      setRecordingAction(isRecording ? null : action);
+                    }}
+                  >
+                    {isRecording ? t.settings.pressKeyHint : shortcuts[action] || "未绑定"}
+                  </button>
+                  {shortcuts[action] && (
                     <button
                       type="button"
-                      className={`m3-btn ${isRecording ? "m3-btn-filled" : "m3-btn-tonal"}`}
-                      style={{ padding: "5px 12px", fontSize: 12 }}
-                      onClick={() => setRecordingAction(isRecording ? null : action)}
+                      className="m3-btn m3-btn-outlined"
+                      style={{ padding: "5px 8px" }}
+                      title={t.settings.clearBinding}
+                      onClick={() => handleClearShortcut(action)}
                     >
-                      {isRecording ? t.settings.pressKeyHint : shortcuts[action] || "未绑定"}
+                      <Trash2 size={13} />
                     </button>
-                    {shortcuts[action] && (
-                      <button
-                        type="button"
-                        className="m3-btn m3-btn-outlined"
-                        style={{ padding: "5px 8px" }}
-                        title={t.settings.clearBinding}
-                        onClick={() => handleClearShortcut(action)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
+        </div>
 
-          <div className="m3-banner m3-banner-info">
-            <Gamepad2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>
-              <strong>{t.settings.gamepadSection}</strong>：{t.settings.gamepadNote}
-            </div>
+        <hr style={{ border: "none", borderTop: "1px solid var(--md-outline-variant)", margin: "4px 0" }} />
+
+        <div className="flex-between flex-wrap">
+          <div>
+            <h2 className="section-title" style={{ margin: 0 }}>
+              <Gamepad2 size={18} /> 手柄快捷键（支持 XInput / 蓝牙与 USB 标准手柄）
+            </h2>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--md-on-surface-variant)" }}>
+              Windows 原生支持 XInput 与标准手柄，安卓原生支持蓝牙 / USB 手柄，点击按钮后按下手柄键即可绑定。
+            </p>
           </div>
-        </section>
-      )}
+          <div className="flex-row flex-wrap" style={{ gap: 8 }}>
+            <span
+              className={`m3-chip ${gamepadStatus.connectedCount > 0 ? "m3-chip-success" : ""}`}
+              style={{ padding: "5px 12px" }}
+            >
+              <Gamepad2 size={13} />
+              {gamepadStatus.connectedCount > 0
+                ? `已连接：${gamepadStatus.controllerName}`
+                : "未检测到手柄"}
+            </span>
+            <button
+              type="button"
+              className="m3-btn m3-btn-outlined"
+              onClick={handleResetGamepadShortcuts}
+            >
+              <RotateCcw size={14} /> 恢复默认手柄映射
+            </button>
+          </div>
+        </div>
+
+        {gamepadConflict && <div className="m3-banner m3-banner-error">{gamepadConflict}</div>}
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+            gap: 10,
+          }}
+        >
+          {ALL_SEMANTIC_ACTIONS.map((action) => {
+            const isRecording = recordingGamepadAction === action;
+            const boundCode = gamepadShortcuts[action];
+            return (
+              <div
+                key={`gp-${action}`}
+                className="flex-between"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "var(--md-radius-md)",
+                  background: "var(--md-surface-container)",
+                }}
+              >
+                <span style={{ fontSize: 13 }}>{t.actions[action]}</span>
+                <div className="flex-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`m3-btn ${isRecording ? "m3-btn-filled" : "m3-btn-tonal"}`}
+                    style={{ padding: "5px 12px", fontSize: 12 }}
+                    onClick={() => {
+                      setRecordingAction(null);
+                      setRecordingGamepadAction(isRecording ? null : action);
+                    }}
+                  >
+                    {isRecording
+                      ? "请按手柄按键…"
+                      : boundCode
+                        ? formatGamepadButtonLabel(boundCode)
+                        : "未绑定"}
+                  </button>
+                  {boundCode && (
+                    <button
+                      type="button"
+                      className="m3-btn m3-btn-outlined"
+                      style={{ padding: "5px 8px" }}
+                      title={t.settings.clearBinding}
+                      onClick={() => handleClearGamepadShortcut(action)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Daily Study Reminder (Android-only per PART 11) */}
       <section className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
