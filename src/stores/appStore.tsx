@@ -13,6 +13,7 @@ import {
 import { applyThemeTokens } from "../theme/tokens";
 import { mergeWithDefaultBindings, type ShortcutMap } from "../input/inputMap";
 import type { StudyMode } from "../core/study/sessionMachine";
+import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "../core/study/winStreak";
 
 export type NavTab = "home" | "wordbooks" | "training" | "stats" | "settings";
 
@@ -37,6 +38,7 @@ interface AppContextValue {
   booksById: Record<number, UserBookBasicInfo>;
   studyHome: StudyHomeV2 | null;
   winStreak: WinStreakStatus | null;
+  setWinStreak: (next: WinStreakStatus | null) => void;
   entitlements: UserEntitlementInfos | null;
   homeError: string | null;
   loadingHome: boolean;
@@ -182,7 +184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             Boolean(classicHome?.today.finished) ||
             (todayLearningPlan > 0 && todayLearned >= todayLearningPlan);
 
-          setStudyHome({
+          const mergedHome: StudyHomeV2 = {
             bookStatus: classicHome?.bookStatus ?? gameBookMatches?.book.status ?? 0,
             progress: { mastered, learned, total },
             today: {
@@ -197,7 +199,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               learningFinished:
                 Boolean(classicHome?.today.learningFinished) || (total > 0 && learned >= total),
             },
-          });
+          };
+          setStudyHome(mergedHome);
+
+          // Mirror official WinningStreakImpl.a(): if today's studied count already meets
+          // the official 5-word threshold (or daily plan finished) and today's win streak
+          // hasn't been uploaded yet, submit `submit_win_streak_records` and refresh status.
+          const todayInt = formatWinStreakDate();
+          const todayStudiedTotal =
+            mergedHome.today.learned +
+            mergedHome.today.reviewed +
+            (mergedHome.today.finished ? 5 : 0);
+          if (shouldSubmitTodayWinStreak(todayStudiedTotal, streak, todayInt)) {
+            tauriApi
+              .submitWinStreak(todayInt, [todayInt])
+              .then((updated) => setWinStreak(updated))
+              .catch(() => {});
+          }
         } else {
           setStudyHome(null);
         }
@@ -307,6 +325,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         booksById,
         studyHome,
         winStreak,
+        setWinStreak,
         entitlements,
         homeError,
         loadingHome,

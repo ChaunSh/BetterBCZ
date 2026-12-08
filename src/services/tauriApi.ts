@@ -570,6 +570,8 @@ export const tauriApi = {
       isTodayCompleted,
     }),
   getWinStreak: (clientDate: number) => invoke<WinStreakStatus>("study_get_win_streak", { clientDate }),
+  submitWinStreak: (clientDate: number, winStreakDates: number[]) =>
+    invoke<WinStreakStatus>("study_submit_win_streak", { clientDate, winStreakDates }),
   getCalendarDaily: (dateYyyymmdd: number, pageOffset = 0, pageSize = 50) =>
     invoke<CalendarDailyInfo>("study_get_calendar_daily", { dateYyyymmdd, pageOffset, pageSize }),
   getDakaInfo: (begin: UserDakaDate, end: UserDakaDate) =>

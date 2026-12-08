@@ -14,6 +14,7 @@ import { buildSpellPrompt, evaluateSpelling } from "./spellEngine";
 import { selectWordAudioUrl } from "../audio/studyAudioController";
 import { evaluateWikiModuleAccess } from "../wiki/entitlementGuard";
 import { resolveQuizLayout } from "./quizLayout";
+import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "./winStreak";
 
 function sampleCard(topicId: number, word: string): StudyWordCard {
   return {
@@ -115,5 +116,26 @@ describe("Core Study Engines", () => {
     expect(resolveQuizLayout("grid-2x2", 412, 915)).toBe("grid-2x2");
     expect(resolveQuizLayout("right-rows", 412, 915)).toBe("right-rows");
     expect(resolveQuizLayout("bottom-rows", 1280, 800)).toBe("bottom-rows");
+  });
+
+  it("matches official WinningStreakImpl 5-word daily threshold and yyyyMMdd date format", () => {
+    const today = formatWinStreakDate(new Date(2026, 11, 8));
+    expect(today).toBe(20261208);
+
+    const enabledNotYetToday = {
+      enable: 1,
+      winStreakDays: 3,
+      latestWinStreakDate: 20261207,
+      enableExperienceRanking: 1,
+      taskStatus: 0,
+    };
+    expect(shouldSubmitTodayWinStreak(4, enabledNotYetToday, today)).toBe(false);
+    expect(shouldSubmitTodayWinStreak(5, enabledNotYetToday, today)).toBe(true);
+    expect(
+      shouldSubmitTodayWinStreak(10, { ...enabledNotYetToday, latestWinStreakDate: today }, today)
+    ).toBe(false);
+    expect(
+      shouldSubmitTodayWinStreak(10, { ...enabledNotYetToday, enable: 0 }, today)
+    ).toBe(false);
   });
 });

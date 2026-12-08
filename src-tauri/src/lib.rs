@@ -68,6 +68,7 @@ pub fn run() {
             commands::study_get_learned_words,
             commands::study_update_done_data,
             commands::study_get_win_streak,
+            commands::study_submit_win_streak,
             commands::study_get_calendar_daily,
             commands::study_get_daka_info,
             commands::study_submit_daka,

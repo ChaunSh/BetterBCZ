@@ -47,6 +47,7 @@ import {
   saveQuizLayoutPreference,
   type QuizLayoutPreference,
 } from "../core/study/quizLayout";
+import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "../core/study/winStreak";
 import { isEditableTarget, resolveActionForEvent } from "../input/inputMap";
 import { WordDetailPanel } from "../components/WordDetailPanel";
 
@@ -74,7 +75,7 @@ function renderHighlightedSentence(sentence: string, targetWord: string): React.
 
 export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) => {
   const { t, fmt } = useI18n();
-  const { session, shortcuts, entitlements, closeStudy } = useAppStore();
+  const { session, shortcuts, entitlements, studyHome, winStreak, setWinStreak, closeStudy } = useAppStore();
 
   const [state, setState] = useState<StudySessionState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -90,6 +91,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const [showKillConfirm, setShowKillConfirm] = useState(false);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done" | "error">("idle");
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [streakUpdatedDays, setStreakUpdatedDays] = useState<number | null>(null);
   const [dakaMsg, setDakaMsg] = useState<string | null>(null);
   const [roundMeta, setRoundMeta] = useState<{ roundId: string; version: number } | null>(null);
 
@@ -477,6 +479,22 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           }));
           await tauriApi.updateDoneData(Date.now(), records, launch.bookId, true);
         }
+
+        // Follow official WinningStreakImpl flow: once today's studied words reach >= 5,
+        // submit `submit_win_streak_records(yyyyMMdd, [yyyyMMdd])` and refresh `win_streak_status`.
+        const todayInt = formatWinStreakDate();
+        const prevToday = (studyHome?.today.learned ?? 0) + (studyHome?.today.reviewed ?? 0);
+        const completedInRound = statList.filter((s) => s.completed || s.isKilled).length;
+        if (shouldSubmitTodayWinStreak(prevToday + completedInRound, winStreak, todayInt)) {
+          try {
+            const updatedStreak = await tauriApi.submitWinStreak(todayInt, [todayInt]);
+            setWinStreak(updatedStreak);
+            setStreakUpdatedDays(updatedStreak.winStreakDays);
+          } catch {
+            // Do not fail round sync if win-streak upload returns transient error
+          }
+        }
+
         setSyncState("done");
       } catch (e) {
         setSyncState("error");
@@ -953,7 +971,10 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                 <div className="m3-banner m3-banner-info">{t.study.syncingRecords}</div>
               )}
               {syncState === "done" && (
-                <div className="m3-banner m3-banner-success">{t.study.syncSuccess}</div>
+                <div className="m3-banner m3-banner-success">
+                  {t.study.syncSuccess}
+                  {streakUpdatedDays !== null && ` · 连胜天数已更新为 ${streakUpdatedDays} 天`}
+                </div>
               )}
               {syncState === "error" && (
                 <div className="m3-banner m3-banner-error">

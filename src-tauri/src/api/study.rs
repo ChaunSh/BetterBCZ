@@ -338,6 +338,31 @@ pub async fn win_streak_status(
         .await
 }
 
+/// Official WinStreak record submission (`UserStudyApiService.submit_win_streak_records`).
+/// Verified from `WinningStreakImpl`: `client_date` and `win_streak_dates` are `yyyyMMdd` i32 values.
+pub async fn submit_win_streak_records(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+    client_date: i32,
+    win_streak_dates: &[i32],
+) -> Result<(), RpcError> {
+    client
+        .call_void(
+            RPC_PATH,
+            "submit_win_streak_records",
+            ctx,
+            Some(access_token),
+            true,
+            1, // write RPC: single attempt
+            |w| {
+                w.write_i32_field(1, client_date);
+                w.write_list_field(2, CompactType::I32, win_streak_dates, |w, d| w.write_i32(*d));
+            },
+        )
+        .await
+}
+
 pub async fn get_calendar_daily_info(
     client: &ThriftHttpClient,
     ctx: &ClientContext,

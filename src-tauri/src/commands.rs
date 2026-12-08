@@ -430,6 +430,32 @@ pub async fn study_get_win_streak(
 }
 
 #[tauri::command]
+pub async fn study_submit_win_streak(
+    state: State<'_, AppState>,
+    client_date: i32,
+    win_streak_dates: Vec<i32>,
+) -> Result<study::WinStreakStatus, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    study::submit_win_streak_records(
+        &state.thrift,
+        &ctx,
+        &sess.access_token,
+        client_date,
+        &win_streak_dates,
+    )
+    .await
+    .map_err(map_rpc_err)?;
+    state.logger.info(
+        "study",
+        &format!("Submitted win streak record for {client_date}; refreshing status"),
+    );
+    study::win_streak_status(&state.thrift, &ctx, &sess.access_token, client_date)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
 pub async fn study_get_calendar_daily(
     state: State<'_, AppState>,
     date_yyyymmdd: i32,
