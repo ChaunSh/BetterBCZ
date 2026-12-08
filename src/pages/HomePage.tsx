@@ -14,6 +14,7 @@ import { useI18n } from "../i18n";
 import { useAppStore } from "../stores/appStore";
 import { tauriApi } from "../services/tauriApi";
 import { WordCloudCanvas, type NebulaWordItem } from "../components/WordCloudCanvas";
+import { formatWinStreakDate } from "../core/study/winStreak";
 
 export const HomePage: React.FC = () => {
   const { t } = useI18n();
@@ -119,6 +120,11 @@ export const HomePage: React.FC = () => {
   const mastered = studyHome?.progress.mastered ?? 0;
   const total = studyHome?.progress.total || currentBook?.totalWordsCount || 0;
   const progressPct = total > 0 ? Math.min(100, Math.round((learned / total) * 100)) : 0;
+  const isTodayStreakDone = Boolean(
+    winStreak &&
+      winStreak.winStreakDays > 0 &&
+      winStreak.latestWinStreakDate === formatWinStreakDate()
+  );
 
   return (
     <div className="home-canvas-stage">
@@ -165,8 +171,13 @@ export const HomePage: React.FC = () => {
 
               <div className="flex-row" style={{ gap: 6 }}>
                 {winStreak && winStreak.winStreakDays > 0 && (
-                  <span className="m3-chip m3-chip-warning" style={{ padding: "4px 10px" }}>
-                    <Flame size={13} /> {winStreak.winStreakDays}
+                  <span
+                    className={`m3-chip ${isTodayStreakDone ? "streak-pill-done" : "m3-chip-warning"}`}
+                    style={{ padding: "5px 11px" }}
+                    title={isTodayStreakDone ? "今日已完成连胜" : "今日学习满 5 词点亮连胜"}
+                  >
+                    <Flame size={13} className={isTodayStreakDone ? "streak-flame-lit" : undefined} />{" "}
+                    {winStreak.winStreakDays}
                   </span>
                 )}
                 <button

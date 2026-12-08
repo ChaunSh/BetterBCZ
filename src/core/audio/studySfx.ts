@@ -11,6 +11,7 @@
 class StudySfxEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
+  private volume = 0.8;
 
   setEnabled(on: boolean): void {
     this.enabled = on;
@@ -20,8 +21,16 @@ class StudySfxEngine {
     return this.enabled;
   }
 
+  setVolume(vol: number): void {
+    this.volume = Math.max(0, Math.min(1, vol));
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
   private getContext(): AudioContext | null {
-    if (!this.enabled || typeof window === "undefined") return null;
+    if (!this.enabled || this.volume <= 0.001 || typeof window === "undefined") return null;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     if (!this.ctx) {
@@ -49,8 +58,9 @@ class StudySfxEngine {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
 
+    const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(scaledPeak, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
     osc.connect(gain);
@@ -95,7 +105,7 @@ class StudySfxEngine {
     osc.frequency.setValueAtTime(360, now);
     osc.frequency.exponentialRampToValueAtTime(1180, now + 0.14);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.18 * this.volume), now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
     osc.connect(gain);
     gain.connect(ctx.destination);

@@ -724,3 +724,192 @@ code {
   color: var(--md-on-surface-variant);
   margin-top: 4px;
 }
+
+/* ---------- Today Win Streak Achieved Dark Pill (Light Mode) (#8) ---------- */
+
+.streak-pill-done {
+  background: #1b2230;
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+}
+
+.streak-flame-lit {
+  color: #fb923c;
+  fill: #fb923c;
+}
+
+[data-theme="dark"] .streak-pill-done {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-color: var(--md-primary);
+}
+
+/* ---------- Study Previous Word Bar & Volume Popover (#3 & #6) ---------- */
+
+.study-prev-word-strip {
+  display: flex;
+  justify-content: center;
+  padding: 6px 16px 0;
+  flex-shrink: 0;
+}
+
+.study-prev-word-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(640px, 100%);
+  padding: 6px 14px;
+  border-radius: var(--md-radius-pill);
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-low);
+  color: var(--md-on-surface);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--md-dur-fast) var(--md-motion-standard),
+    background var(--md-dur-fast) var(--md-motion-standard);
+}
+
+.study-prev-word-btn:hover {
+  border-color: var(--md-primary);
+  background: var(--md-surface-container);
+}
+
+.study-prev-word-mean {
+  color: var(--md-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-volume-popover {
+  position: fixed;
+  top: 66px;
+  right: 18px;
+  width: min(290px, calc(100vw - 32px));
+  padding: 14px 16px;
+  z-index: 72;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+}
+
+/* ---------- Dual Side-by-Side Tactile Wheel Pickers (#2) ---------- */
+
+.wheel-picker-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.wheel-picker-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wheel-picker-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-on-surface-variant);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wheel-picker-frame {
+  position: relative;
+  height: 220px; /* 5 rows * 44px */
+  border-radius: var(--md-radius-lg);
+  background: var(--md-surface-container);
+  border: 1px solid var(--md-outline-variant);
+  overflow: hidden;
+  outline: none;
+}
+
+.wheel-picker-frame:focus-visible {
+  border-color: var(--md-primary);
+  box-shadow: 0 0 0 2px var(--md-primary-container);
+}
+
+.wheel-picker-highlight {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 88px; /* row 2 (center of 5 rows) */
+  height: 44px;
+  border-radius: var(--md-radius-md);
+  background: var(--md-primary-container);
+  border: 1px solid color-mix(in srgb, var(--md-primary) 38%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.wheel-picker-frame::before,
+.wheel-picker-frame::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 62px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.wheel-picker-frame::before {
+  top: 0;
+  background: linear-gradient(to bottom, var(--md-surface-container), transparent);
+}
+
+.wheel-picker-frame::after {
+  bottom: 0;
+  background: linear-gradient(to top, var(--md-surface-container), transparent);
+}
+
+.wheel-picker-scroller {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.wheel-picker-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.wheel-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 0.45;
+  scroll-snap-align: center;
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 140ms ease, color 140ms ease;
+}
+
+.wheel-picker-item.near {
+  opacity: 0.72;
+}
+
+.wheel-picker-item.active {
+  opacity: 1;
+  color: var(--md-on-primary-container);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.wheel-picker-item-sub {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+}

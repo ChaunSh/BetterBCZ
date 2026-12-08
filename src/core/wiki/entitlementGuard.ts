@@ -8,6 +8,22 @@
 
 export type WikiModuleKey = "BASIC" | "ROOT_AFFIX" | "EXAM_FREQ" | "SYNONYM_REPLACE" | "PHRASE";
 
+/**
+ * Official `CardPointScene.General` wire values verified from `classes10.dex`
+ * (`com.baicizhan.app.biz.game.model.monetization.CardPointScene$General`).
+ */
+export const WIKI_CARD_POINT_SCENE_KEYS: Record<Exclude<WikiModuleKey, "BASIC">, string> = {
+  ROOT_AFFIX: "word_root_affix",
+  EXAM_FREQ: "real_exam",
+  SYNONYM_REPLACE: "synonym_replacement",
+  PHRASE: "word_collocations",
+};
+
+export function getCardPointSceneKey(moduleKey: WikiModuleKey): string | null {
+  if (moduleKey === "BASIC") return null;
+  return WIKI_CARD_POINT_SCENE_KEYS[moduleKey];
+}
+
 export interface EntitlementSnapshot {
   isVipActive: boolean;
   vipExpireTimeMs: number;

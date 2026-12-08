@@ -210,6 +210,18 @@ pub struct CardPointFreeConsumeResult {
     pub failure_reason: String,
 }
 
+/// Official `CardPointFreeQuotaResult` from `StrategyApiService.query_card_point_free_count`
+/// (verified from `classes14.dex`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardPointFreeQuotaResult {
+    pub scene_key: String,
+    pub total_count: i32,
+    pub remaining_count: i32,
+    pub window_start_time: i64,
+    pub refresh_time: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WordRootEntry {
@@ -760,6 +772,70 @@ pub async fn get_user_entitlement_infos(
                     _ => r.skip(f.field_type),
                 })?;
                 Ok(out)
+            },
+        )
+        .await
+}
+
+pub async fn query_card_point_free_count(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+    scene_keys: &[String],
+) -> Result<Vec<CardPointFreeQuotaResult>, RpcError> {
+    client
+        .call(
+            STRATEGY_RPC_PATH,
+            "query_card_point_free_count",
+            ctx,
+            Some(access_token),
+            true,
+            2,
+            |w| {
+                // TField(1): req (CardPointFreeQuotaBatchReq { 1: scene_keys: list<string> })
+                w.write_struct_field(1, |w| {
+                    w.write_list_field(1, CompactType::Binary, scene_keys, |w, key| {
+                        w.write_string(key);
+                    });
+                });
+            },
+            |r, _| {
+                let mut quotas = Vec::new();
+                r.read_struct(|r, f| match f.field_id {
+                    1 if f.field_type == CompactType::List => {
+                        let (_, len) = r.read_list_begin()?;
+                        for _ in 0..len {
+                            let mut item = CardPointFreeQuotaResult::default();
+                            r.read_struct(|r, qf| match qf.field_id {
+                                1 if qf.field_type == CompactType::Binary => {
+                                    item.scene_key = r.read_string()?;
+                                    Ok(())
+                                }
+                                2 if qf.field_type == CompactType::I32 => {
+                                    item.total_count = r.read_i32()?;
+                                    Ok(())
+                                }
+                                3 if qf.field_type == CompactType::I32 => {
+                                    item.remaining_count = r.read_i32()?;
+                                    Ok(())
+                                }
+                                4 if qf.field_type == CompactType::I64 => {
+                                    item.window_start_time = r.read_i64()?;
+                                    Ok(())
+                                }
+                                5 if qf.field_type == CompactType::I64 => {
+                                    item.refresh_time = r.read_i64()?;
+                                    Ok(())
+                                }
+                                _ => r.skip(qf.field_type),
+                            })?;
+                            quotas.push(item);
+                        }
+                        Ok(())
+                    }
+                    _ => r.skip(f.field_type),
+                })?;
+                Ok(quotas)
             },
         )
         .await

@@ -97,6 +97,7 @@ pub fn run() {
             commands::resource_get_hardreview_words,
             commands::resource_get_word_radio,
             commands::strategy_get_entitlements,
+            commands::strategy_query_free_quota,
             commands::strategy_consume_free_quota,
             commands::webview_open_together_study,
             commands::webview_open_official_url,

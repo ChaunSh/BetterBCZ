@@ -75,6 +75,18 @@ impl Default for ReminderSettings {
     }
 }
 
+fn default_voice_volume() -> u8 {
+    100
+}
+
+fn default_sfx_volume() -> u8 {
+    80
+}
+
+fn default_confirm_before_kill() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -87,6 +99,12 @@ pub struct AppSettings {
     pub github_repo_url: String,     // initial empty per PART 12.1
     pub github_client_id: String,    // public GitHub App Client ID (never a secret)
     pub reminder: ReminderSettings,
+    #[serde(default = "default_voice_volume")]
+    pub voice_volume: u8,            // 0..=100 English pronunciation volume
+    #[serde(default = "default_sfx_volume")]
+    pub sfx_volume: u8,              // 0..=100 Quiz SFX volume
+    #[serde(default = "default_confirm_before_kill")]
+    pub confirm_before_kill: bool,   // Show confirmation modal before killing ("斩") a word
 }
 
 impl Default for AppSettings {
@@ -101,6 +119,9 @@ impl Default for AppSettings {
             github_repo_url: String::new(),
             github_client_id: String::new(),
             reminder: ReminderSettings::default(),
+            voice_volume: default_voice_volume(),
+            sfx_volume: default_sfx_volume(),
+            confirm_before_kill: default_confirm_before_kill(),
         }
     }
 }

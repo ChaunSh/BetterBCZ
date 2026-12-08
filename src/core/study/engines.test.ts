@@ -12,7 +12,7 @@ import {
 } from "./sessionMachine";
 import { buildSpellPrompt, evaluateSpelling } from "./spellEngine";
 import { selectWordAudioUrl } from "../audio/studyAudioController";
-import { evaluateWikiModuleAccess } from "../wiki/entitlementGuard";
+import { evaluateWikiModuleAccess, getCardPointSceneKey } from "../wiki/entitlementGuard";
 import { resolveQuizLayout } from "./quizLayout";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "./winStreak";
 import { selectStudyBatch } from "./wordQueueSelector";
@@ -55,30 +55,53 @@ describe("Core Study Engines", () => {
     expect(isClassicWordPending(4, 2)).toBe(false); // review >= 4
   });
 
-  it("re-enqueues wrong answers and removes slashed words cleanly", () => {
+  it("runs 3-stage progression for new words, re-enqueues wrong answers, and removes slashed words cleanly", () => {
     const words = [sampleCard(1, "alpha"), sampleCard(2, "beta")];
     let sess = createStudySession("new", words, 1000);
     expect(currentWord(sess)?.topicId).toBe(1);
+    expect(currentWord(sess)?.questionVariant).toBe("new_context_choice");
+    expect(currentWord(sess)?.stageStep).toBe(1);
+    expect(currentWord(sess)?.stageTotal).toBe(3);
 
-    // Wrong answer on alpha -> transitions to wiki and appends retry to queue
+    // Wrong answer on alpha Stage 1 -> transitions to wiki and re-inserts Stage 1 retry
     sess = submitAnswer(sess, false, 101, 2000);
     expect(sess.stage).toBe("wiki");
     expect(sess.queue.length).toBe(3);
     expect(sess.combo.current).toBe(0);
 
-    // Advance to beta and kill it
+    // Advance to beta and kill it -> removes beta cleanly
     sess = advanceToNextWord(sess, 3000);
     expect(currentWord(sess)?.topicId).toBe(2);
     sess = killCurrentWord(sess, 4000);
     expect(sess.stats[2].isKilled).toBe(true);
     expect(sess.stats[2].score).toBe(-1);
 
-    // Now on retried alpha -> answer correctly -> settlement
+    // Retried alpha Stage 1 -> correct -> promotes to Stage 2 (word_to_cn), NOT settled yet!
     expect(currentWord(sess)?.topicId).toBe(1);
+    expect(currentWord(sess)?.questionVariant).toBe("new_context_choice");
     sess = submitAnswer(sess, true, 1, 5000);
+    expect(sess.stats[1].completed).toBe(false);
+    expect(sess.stats[1].stagesPassed).toBe(1);
+
+    // Advance to alpha Stage 2 (word_to_cn) -> correct -> promotes to Stage 3 (cn_to_word)
     sess = advanceToNextWord(sess, 6000);
+    expect(currentWord(sess)?.questionVariant).toBe("word_to_cn");
+    expect(currentWord(sess)?.stageStep).toBe(2);
+    sess = submitAnswer(sess, true, 1, 7000);
+    expect(sess.stats[1].completed).toBe(false);
+    expect(sess.stats[1].stagesPassed).toBe(2);
+
+    // Advance to alpha Stage 3 (cn_to_word) -> correct -> completes alpha and settles!
+    sess = advanceToNextWord(sess, 8000);
+    expect(currentWord(sess)?.questionVariant).toBe("cn_to_word");
+    expect(currentWord(sess)?.stageStep).toBe(3);
+    sess = submitAnswer(sess, true, 1, 9000);
+    expect(sess.stats[1].completed).toBe(true);
+    expect(sess.stats[1].score).toBeGreaterThanOrEqual(3);
+
+    sess = advanceToNextWord(sess, 10000);
     expect(sess.stage).toBe("settlement");
-    expect(computeCorrectRatePercent(sess)).toBe(67);
+    expect(computeCorrectRatePercent(sess)).toBe(80);
   });
 
   it("evaluates spelling prompts and accent audio fallback", () => {
@@ -108,6 +131,11 @@ describe("Core Study Engines", () => {
     expect(
       evaluateWikiModuleAccess("ROOT_AFFIX", { isVipActive: true, vipExpireTimeMs: 9_999_999_999_999 }, 1000).allowed
     ).toBe(true);
+
+    // Official CardPointScene.General wire keys verified from classes10.dex
+    expect(getCardPointSceneKey("BASIC")).toBeNull();
+    expect(getCardPointSceneKey("ROOT_AFFIX")).toBe("word_root_affix");
+    expect(getCardPointSceneKey("EXAM_FREQ")).toBe("real_exam");
   });
 
   it("resolves responsive quiz layouts for portrait, wide landscape, and manual overrides", () => {

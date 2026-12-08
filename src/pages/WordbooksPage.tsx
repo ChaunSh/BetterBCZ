@@ -9,6 +9,7 @@ import {
   type WordListItem,
   type WordMedia,
 } from "../services/tauriApi";
+import { WheelPicker, type WheelOption } from "../components/WheelPicker";
 
 export const WordbooksPage: React.FC = () => {
   const { t, fmt } = useI18n();
@@ -23,10 +24,36 @@ export const WordbooksPage: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Plan editor
+  // Plan editor — group counts driven by two side-by-side drum wheel pickers (#2)
   const activePlan = selectedPlans.find((p) => p.bookId === activeBookId);
-  const [dailyCount, setDailyCount] = useState<number>(activePlan?.dailyPlanCount || 20);
-  const [reviewCount, setReviewCount] = useState<number>(activePlan?.reviewPlanCount || 40);
+  const wordsPerGroup =
+    activePlan && activePlan.countPerRound >= 5 ? activePlan.countPerRound : 10;
+  const [newGroups, setNewGroups] = useState<number>(() =>
+    Math.max(1, Math.min(20, Math.round((activePlan?.dailyPlanCount || 20) / wordsPerGroup)))
+  );
+  const [reviewGroups, setReviewGroups] = useState<number>(() =>
+    Math.max(1, Math.min(30, Math.round((activePlan?.reviewPlanCount || 40) / wordsPerGroup)))
+  );
+  const dailyCount = newGroups * wordsPerGroup;
+  const reviewCount = reviewGroups * wordsPerGroup;
+
+  const newGroupOptions = useMemo<WheelOption[]>(
+    () =>
+      Array.from({ length: 20 }, (_, i) => {
+        const g = i + 1;
+        return { value: g, label: `${g} 组`, subLabel: `${g * wordsPerGroup}词` };
+      }),
+    [wordsPerGroup]
+  );
+
+  const reviewGroupOptions = useMemo<WheelOption[]>(
+    () =>
+      Array.from({ length: 30 }, (_, i) => {
+        const g = i + 1;
+        return { value: g, label: `${g} 组`, subLabel: `${g * wordsPerGroup}词` };
+      }),
+    [wordsPerGroup]
+  );
 
   // Word list status
   const [wordItems, setWordItems] = useState<WordListItem[]>([]);
@@ -35,10 +62,11 @@ export const WordbooksPage: React.FC = () => {
 
   useEffect(() => {
     if (activePlan) {
-      setDailyCount(activePlan.dailyPlanCount || 20);
-      setReviewCount(activePlan.reviewPlanCount || 40);
+      const wpg = activePlan.countPerRound >= 5 ? activePlan.countPerRound : 10;
+      setNewGroups(Math.max(1, Math.min(20, Math.round((activePlan.dailyPlanCount || 20) / wpg))));
+      setReviewGroups(Math.max(1, Math.min(30, Math.round((activePlan.reviewPlanCount || 40) / wpg))));
     }
-  }, [activePlan?.bookId, activePlan?.dailyPlanCount, activePlan?.reviewPlanCount]);
+  }, [activePlan?.bookId, activePlan?.dailyPlanCount, activePlan?.reviewPlanCount, activePlan?.countPerRound]);
 
   useEffect(() => {
     let alive = true;
@@ -104,11 +132,16 @@ export const WordbooksPage: React.FC = () => {
     });
   }, [books, categories, selectedCate, search]);
 
-  const handleSelectBook = async (bookId: number, dCount = dailyCount, rCount = reviewCount) => {
+  const handleSelectBook = async (
+    bookId: number,
+    dCount = dailyCount,
+    rCount = reviewCount,
+    grpCount = newGroups
+  ) => {
     setError(null);
     setFeedback(null);
     try {
-      await tauriApi.selectBook(bookId, dCount, rCount, 0, 0);
+      await tauriApi.selectBook(bookId, dCount, rCount, 0, grpCount);
       setActiveBookId(bookId);
       await refreshHomeData(bookId);
       setFeedback(t.wordbooks.planSaved);
@@ -233,47 +266,32 @@ export const WordbooksPage: React.FC = () => {
                 {currentBookInfo?.name ?? `Book #${activeBookId}`}
               </p>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <label>
-                  <div className="flex-between" style={{ fontSize: 13, marginBottom: 6 }}>
-                    <span>{t.wordbooks.dailyPlan}</span>
-                    <strong>{dailyCount} 词/天</strong>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={200}
-                    step={5}
-                    value={dailyCount}
-                    onChange={(e) => setDailyCount(Number(e.target.value))}
-                    style={{ width: "100%" }}
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                {/* Two side-by-side drum wheel pickers for New Study Groups & Review Groups (#2) */}
+                <div className="wheel-picker-pair">
+                  <WheelPicker
+                    title={`每日新学组数（${dailyCount}词）`}
+                    options={newGroupOptions}
+                    value={newGroups}
+                    onChange={setNewGroups}
                   />
-                </label>
-
-                <label>
-                  <div className="flex-between" style={{ fontSize: 13, marginBottom: 6 }}>
-                    <span>{t.wordbooks.reviewPlan}</span>
-                    <strong>{reviewCount} 词/天</strong>
-                  </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={300}
-                    step={10}
-                    value={reviewCount}
-                    onChange={(e) => setReviewCount(Number(e.target.value))}
-                    style={{ width: "100%" }}
+                  <WheelPicker
+                    title={`每日复习组数（${reviewCount}词）`}
+                    options={reviewGroupOptions}
+                    value={reviewGroups}
+                    onChange={setReviewGroups}
                   />
-                </label>
+                </div>
 
                 <div className="m3-banner m3-banner-info">
-                  {fmt(t.wordbooks.estimatedDays, { days: estDays })}（剩余约 {remainingWords} 词）
+                  {fmt(t.wordbooks.estimatedDays, { days: estDays })}（每组 {wordsPerGroup} 词 · 剩余约{" "}
+                  {remainingWords} 词）
                 </div>
 
                 <button
                   type="button"
                   className="m3-btn m3-btn-filled"
-                  onClick={() => handleSelectBook(activeBookId, dailyCount, reviewCount)}
+                  onClick={() => handleSelectBook(activeBookId, dailyCount, reviewCount, newGroups)}
                 >
                   <Check size={16} /> {t.wordbooks.savePlan}
                 </button>

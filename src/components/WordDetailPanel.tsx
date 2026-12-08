@@ -7,7 +7,12 @@ import {
   type UserEntitlementInfos,
   type WordRootRes,
 } from "../services/tauriApi";
-import { evaluateWikiModuleAccess, type WikiModuleKey } from "../core/wiki/entitlementGuard";
+import {
+  evaluateWikiModuleAccess,
+  getCardPointSceneKey,
+  WIKI_CARD_POINT_SCENE_KEYS,
+  type WikiModuleKey,
+} from "../core/wiki/entitlementGuard";
 import type { StudyWordCard } from "../core/study/sessionMachine";
 
 interface WordDetailPanelProps {
@@ -30,14 +35,46 @@ export const WordDetailPanel: React.FC<WordDetailPanelProps> = ({
   const [rootData, setRootData] = useState<WordRootRes | null>(null);
   const [examData, setExamData] = useState<BookConfig | null>(null);
   const [unlockedThisSession, setUnlockedThisSession] = useState<Record<string, boolean>>({});
-  const [remainingQuota, setRemainingQuota] = useState<number>(
-    entitlements?.wordEnergyInfo?.currentValue ?? 0
-  );
+  const [quotaByScene, setQuotaByScene] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Reset per-word wiki payload cleanly when switching to a different word
+  useEffect(() => {
+    setTab("BASIC");
+    setRootData(null);
+    setExamData(null);
+    setNotice(null);
+    setError(null);
+  }, [word.topicId]);
 
   const member = entitlements?.memberInfo;
   const isVip = Boolean(member && member.memberType > 0 && member.expireTime > Date.now());
+
+  // Query real server free-trial remaining counts per official CardPointScene wire key
+  useEffect(() => {
+    if (isVip) return;
+    let alive = true;
+    const keys = [WIKI_CARD_POINT_SCENE_KEYS.ROOT_AFFIX, WIKI_CARD_POINT_SCENE_KEYS.EXAM_FREQ];
+    tauriApi
+      .queryFreeQuota(keys)
+      .then((list) => {
+        if (!alive) return;
+        const next: Record<string, number> = {};
+        for (const q of list) {
+          next[q.sceneKey] = q.remainingCount;
+        }
+        setQuotaByScene(next);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isVip, word.topicId]);
+
+  const currentSceneKey = getCardPointSceneKey(tab);
+  const remainingQuota = currentSceneKey ? (quotaByScene[currentSceneKey] ?? 0) : 0;
 
   const access = evaluateWikiModuleAccess(tab, {
     isVipActive: isVip || Boolean(unlockedThisSession[`${word.topicId}:${tab}`]),
@@ -47,6 +84,7 @@ export const WordDetailPanel: React.FC<WordDetailPanelProps> = ({
 
   useEffect(() => {
     setError(null);
+    setNotice(null);
     if (!access.allowed) return;
 
     let alive = true;
@@ -71,18 +109,28 @@ export const WordDetailPanel: React.FC<WordDetailPanelProps> = ({
   }, [tab, access.allowed, word.topicId, bookId, rootData, examData]);
 
   const handleConsumeQuota = async () => {
+    if (!currentSceneKey) return;
     setError(null);
+    setNotice(null);
     setLoading(true);
     try {
-      const res = await tauriApi.consumeFreeQuota(tab);
-      setRemainingQuota(res.remainingCount);
+      const res = await tauriApi.consumeFreeQuota(currentSceneKey);
+      setQuotaByScene((prev) => ({
+        ...prev,
+        [currentSceneKey]: Math.max(0, res.remainingCount),
+      }));
       if (res.success) {
         setUnlockedThisSession((prev) => ({ ...prev, [`${word.topicId}:${tab}`]: true }));
       } else {
-        setError(res.failureReason || t.study.wikiVipLocked);
+        setNotice(res.failureReason || "当前免费试看次数已用完，需开通百词斩会员查看");
       }
     } catch (e) {
-      setError(String(e));
+      const msg = String(e);
+      if (msg.includes("quota") || msg.includes("次数") || msg.includes("会员")) {
+        setNotice("免费试看次数已用完或当前账号不支持该项试看");
+      } else {
+        setError(`试看请求失败：${msg}`);
+      }
     } finally {
       setLoading(false);
     }
@@ -130,6 +178,7 @@ export const WordDetailPanel: React.FC<WordDetailPanelProps> = ({
         ))}
       </div>
 
+      {notice && <div className="m3-banner m3-banner-warn">{notice}</div>}
       {error && <div className="m3-banner m3-banner-error">{error}</div>}
 
       {tab === "BASIC" && (

@@ -14,9 +14,12 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  Scissors,
   ShieldCheck,
   Trash2,
+  Volume2,
 } from "lucide-react";
+import { studySfx } from "../core/audio/studySfx";
 import { useI18n } from "../i18n";
 import { useAppStore } from "../stores/appStore";
 import {
@@ -268,6 +271,86 @@ export const SettingsPage: React.FC = () => {
             <LogOut size={16} /> {t.settings.logout}
           </button>
         </div>
+      </section>
+
+      {/* Study Audio & Interaction Settings (#6 & #7) */}
+      <section className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <h2 className="section-title" style={{ margin: 0 }}>
+          <Volume2 size={18} /> 学习音效与交互
+        </h2>
+
+        <label style={{ display: "block" }}>
+          <div className="flex-between" style={{ fontSize: 13, marginBottom: 6 }}>
+            <span>英文发音音量（单词与例句）</span>
+            <strong>{settings.voiceVolume ?? 100}%</strong>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={settings.voiceVolume ?? 100}
+            onChange={(e) =>
+              updateSettings({ ...settings, voiceVolume: Number(e.target.value) })
+            }
+            style={{ width: "100%" }}
+          />
+        </label>
+
+        <label style={{ display: "block" }}>
+          <div className="flex-between" style={{ fontSize: 13, marginBottom: 6 }}>
+            <span>答题提示音音量</span>
+            <div className="flex-row" style={{ gap: 8 }}>
+              <strong>{settings.sfxVolume ?? 80}%</strong>
+              <button
+                type="button"
+                className="m3-btn m3-btn-tonal"
+                style={{ padding: "4px 10px", fontSize: 12 }}
+                onClick={(ev) => {
+                  ev.preventDefault();
+                  studySfx.setEnabled(true);
+                  studySfx.setVolume((settings.sfxVolume ?? 80) / 100);
+                  studySfx.playCorrect(1);
+                }}
+              >
+                试听
+              </button>
+            </div>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={settings.sfxVolume ?? 80}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              studySfx.setVolume(v / 100);
+              updateSettings({ ...settings, sfxVolume: v });
+            }}
+            style={{ width: "100%" }}
+          />
+        </label>
+
+        <label className="flex-between" style={{ cursor: "pointer", paddingTop: 4 }}>
+          <div className="flex-row" style={{ gap: 10 }}>
+            <Scissors size={16} style={{ color: "var(--md-primary)", flexShrink: 0 }} />
+            <div>
+              <strong>斩掉单词前二次确认</strong>
+              <div style={{ fontSize: 12, color: "var(--md-on-surface-variant)", marginTop: 2 }}>
+                关闭后，在学习页点击“斩”或按快捷键将直接斩掉该词，不再弹出确认窗口
+              </div>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            style={{ width: 18, height: 18, accentColor: "var(--md-primary)" }}
+            checked={settings.confirmBeforeKill ?? true}
+            onChange={(e) =>
+              updateSettings({ ...settings, confirmBeforeKill: e.target.checked })
+            }
+          />
+        </label>
       </section>
 
       {/* Theme & Material 3 Expressive Appearance */}

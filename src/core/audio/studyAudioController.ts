@@ -33,6 +33,8 @@ export function selectWordAudioUrl(sources: AudioSources, accent: AccentPreferen
 export class StudyAudioController {
   private audio: HTMLAudioElement | null = null;
   private playbackRate = 1.0;
+  private volume = 1.0;
+  private playToken = 0;
 
   setPlaybackRate(rate: number): void {
     this.playbackRate = Math.max(0.5, Math.min(2.0, rate));
@@ -41,7 +43,19 @@ export class StudyAudioController {
     }
   }
 
+  setVolume(vol: number): void {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.audio) {
+      this.audio.volume = this.volume;
+    }
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
   stop(): void {
+    this.playToken += 1;
     if (this.audio) {
       this.audio.pause();
       this.audio.currentTime = 0;
@@ -51,14 +65,29 @@ export class StudyAudioController {
     }
   }
 
-  async playUrl(rawUrl?: string | null, maxWaitMs?: number): Promise<boolean> {
+  private playSingleInternal(
+    rawUrl: string | null | undefined,
+    token: number,
+    maxWaitMs?: number
+  ): Promise<boolean> {
     const url = normalizeMediaUrl(rawUrl);
-    if (!url || typeof Audio === "undefined") {
-      return false;
+    if (!url || typeof Audio === "undefined" || this.volume <= 0.001) {
+      return Promise.resolve(false);
     }
-    this.stop();
+    if (token !== this.playToken) {
+      return Promise.resolve(false);
+    }
+
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.onended = null;
+      this.audio.onerror = null;
+      this.audio = null;
+    }
+
     const el = new Audio(url);
     el.playbackRate = this.playbackRate;
+    el.volume = this.volume;
     this.audio = el;
 
     return new Promise<boolean>((resolve) => {
@@ -67,6 +96,10 @@ export class StudyAudioController {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        if (this.audio === el) {
+          el.onended = null;
+          el.onerror = null;
+        }
         resolve(ok);
       };
 
@@ -81,5 +114,34 @@ export class StudyAudioController {
       el.onerror = () => done(false);
       el.play().catch(() => done(false));
     });
+  }
+
+  async playUrl(rawUrl?: string | null, maxWaitMs?: number): Promise<boolean> {
+    this.stop();
+    const token = this.playToken;
+    return this.playSingleInternal(rawUrl, token, maxWaitMs);
+  }
+
+  /**
+   * Plays an ordered list of audio URLs back-to-back (e.g. Word -> Example Sentence
+   * on Stage 1 of New Word learning). Immediately aborts if `stop()` or another play starts.
+   */
+  async playSequence(
+    rawUrls: Array<string | null | undefined>,
+    pauseBetweenMs = 240
+  ): Promise<void> {
+    this.stop();
+    const token = this.playToken;
+    const valid = rawUrls.map((u) => normalizeMediaUrl(u)).filter((u): u is string => Boolean(u));
+    if (valid.length === 0 || this.volume <= 0.001) return;
+
+    for (let i = 0; i < valid.length; i++) {
+      if (token !== this.playToken) return;
+      await this.playSingleInternal(valid[i], token);
+      if (token !== this.playToken) return;
+      if (i < valid.length - 1 && pauseBetweenMs > 0) {
+        await new Promise<void>((r) => setTimeout(r, pauseBetweenMs));
+      }
+    }
   }
 }

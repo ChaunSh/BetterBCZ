@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
   Flame,
   HelpCircle,
+  History,
   Scissors,
+  Sliders,
   Volume2,
   VolumeX,
   X,
@@ -78,6 +81,8 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const { t, fmt } = useI18n();
   const {
     session,
+    settings,
+    updateSettings,
     shortcuts,
     entitlements,
     selectedPlans,
@@ -92,6 +97,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accent, setAccent] = useState<AccentPreference>("us");
   const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [showAudioPopover, setShowAudioPopover] = useState(false);
   const [layoutPref, setLayoutPref] = useState<QuizLayoutPreference>(() => loadQuizLayoutPreference());
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 1200,
@@ -99,6 +105,9 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   }));
   const [spellInput, setSpellInput] = useState("");
   const [showKillConfirm, setShowKillConfirm] = useState(false);
+  const [previousWord, setPreviousWord] = useState<StudyWordCard | null>(null);
+  const [showPrevDetail, setShowPrevDetail] = useState(false);
+  const [loadingPrevDetail, setLoadingPrevDetail] = useState(false);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done" | "error">("idle");
   const [syncError, setSyncError] = useState<string | null>(null);
   const [streakUpdatedDays, setStreakUpdatedDays] = useState<number | null>(null);
@@ -115,6 +124,10 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const configuredBatchSize =
     planForBook && planForBook.countPerRound >= 5 ? Math.min(30, planForBook.countPerRound) : 10;
 
+  const voiceVolume = settings?.voiceVolume ?? 100;
+  const sfxVolume = settings?.sfxVolume ?? 80;
+  const confirmBeforeKill = settings?.confirmBeforeKill ?? true;
+
   useEffect(() => {
     const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", onResize);
@@ -122,8 +135,13 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   }, []);
 
   useEffect(() => {
+    audioRef.current.setVolume(voiceVolume / 100);
+  }, [voiceVolume]);
+
+  useEffect(() => {
     studySfx.setEnabled(sfxEnabled);
-  }, [sfxEnabled]);
+    studySfx.setVolume(sfxVolume / 100);
+  }, [sfxEnabled, sfxVolume]);
 
   const effectiveLayout = useMemo(
     () => resolveQuizLayout(layoutPref, viewport.w, viewport.h),
@@ -317,8 +335,9 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               media?.wordMeanCn ||
               wordText;
 
-            // Build 3 clean distractors guaranteed to have real Chinese meanings (ZERO "选项 #数字")
+            // Build 3 clean distractors guaranteed to have BOTH Chinese meanings & English words (ZERO "选项 #数字")
             const usedMeans = new Set<string>([meanCn.trim()]);
+            const usedWords = new Set<string>([wordText.trim().toLowerCase()]);
             const usedIds = new Set<number>([el.topicId]);
             const distractors: QuizOption[] = [];
 
@@ -328,10 +347,17 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               const om = metaByTopic.get(oid);
               const omed = mediaById.get(oid);
               const label = (om?.meanCn || omed?.wordMeanCn || "").trim();
+              const wordLabel = (om?.word || omed?.word || "").trim();
               if (label && !usedMeans.has(label)) {
                 usedIds.add(oid);
                 usedMeans.add(label);
-                distractors.push({ topicId: oid, label, isCorrect: false });
+                if (wordLabel) usedWords.add(wordLabel.toLowerCase());
+                distractors.push({
+                  topicId: oid,
+                  label,
+                  wordLabel: wordLabel || label,
+                  isCorrect: false,
+                });
               }
             }
 
@@ -340,16 +366,26 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               const startOffset = (el.topicId * 7 + idx * 13) % validMeaningPool.length;
               for (let k = 0; k < validMeaningPool.length && distractors.length < 3; k++) {
                 const cand = validMeaningPool[(startOffset + k) % validMeaningPool.length];
-                if (!usedIds.has(cand.topicId) && !usedMeans.has(cand.meanCn)) {
+                if (
+                  !usedIds.has(cand.topicId) &&
+                  !usedMeans.has(cand.meanCn) &&
+                  !usedWords.has(cand.word.toLowerCase())
+                ) {
                   usedIds.add(cand.topicId);
                   usedMeans.add(cand.meanCn);
-                  distractors.push({ topicId: cand.topicId, label: cand.meanCn, isCorrect: false });
+                  usedWords.add(cand.word.toLowerCase());
+                  distractors.push({
+                    topicId: cand.topicId,
+                    label: cand.meanCn,
+                    wordLabel: cand.word,
+                    isCorrect: false,
+                  });
                 }
               }
             }
 
             const rawOptions: QuizOption[] = [
-              { topicId: el.topicId, label: meanCn, isCorrect: true },
+              { topicId: el.topicId, label: meanCn, wordLabel: wordText, isCorrect: true },
               ...distractors,
             ];
             rawOptions.sort(
@@ -405,7 +441,39 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           })
         );
 
+        // Resolve most recent previously learned word in this book so the top bar immediately displays it on entry
+        let initialPrevCard: StudyWordCard | null = null;
+        const latestGameRec = (gameRecResp?.studyRecords ?? [])
+          .filter((r) => r.learnTime > 0 || r.stage > 0 || r.attemptTimes > 0)
+          .sort((a, b) => (b.lastModifyTime || b.learnTime * 1000) - (a.lastModifyTime || a.learnTime * 1000))[0];
+        const latestClassicRec = [...learned]
+          .filter((r) => r.score !== -1024)
+          .sort((a, b) => b.createdAt - a.createdAt)[0];
+        const latestPrevId = latestGameRec?.topicId ?? latestClassicRec?.topicId ?? null;
+        if (latestPrevId) {
+          const pm = metaByTopic.get(latestPrevId);
+          const pmed = mediaById.get(latestPrevId);
+          if (pm || pmed) {
+            initialPrevCard = {
+              topicId: latestPrevId,
+              wordLevelId: launch.bookId,
+              tagId: roadmapByTopic.get(latestPrevId)?.tagId ?? 0,
+              word: pm?.word || pmed?.word || `Word #${latestPrevId}`,
+              meanCn: pm?.meanCn || pmed?.wordMeanCn || "",
+              wordAudioUs: pm?.accentUsaAudioUri || pmed?.m4aAudioPath,
+              wordAudioUk: pmed?.amrAudioPath,
+              sentence: pmed?.wordSentence || undefined,
+              options: [],
+              isTodayNew: false,
+              initialScore: 3,
+            };
+          }
+        }
+
         if (alive) {
+          if (initialPrevCard) {
+            setPreviousWord((cur) => cur ?? initialPrevCard);
+          }
           setState(createStudySession(launch.mode, cards));
         }
       } catch (e) {
@@ -422,28 +490,57 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   }, [launch, isRoundMode]);
 
   const activeWord = state ? currentWord(state) : null;
+  const activeVariant =
+    activeWord?.questionVariant ?? (launch.mode === "spell" ? "spell" : "word_to_cn");
+
+  const playWordAudioFor = useCallback(
+    (card: StudyWordCard | null) => {
+      if (!card) return;
+      const url = selectWordAudioUrl(
+        { wordUs: card.wordAudioUs, wordUk: card.wordAudioUk },
+        accent
+      );
+      audioRef.current.playUrl(url, 1800);
+    },
+    [accent]
+  );
+
+  const playSentenceAudioFor = useCallback((card: StudyWordCard | null) => {
+    if (!card?.sentenceAudio) return;
+    audioRef.current.playUrl(card.sentenceAudio);
+  }, []);
 
   const playWordAudio = useCallback(() => {
-    if (!activeWord) return;
-    const url = selectWordAudioUrl(
-      { wordUs: activeWord.wordAudioUs, wordUk: activeWord.wordAudioUk },
-      accent
-    );
-    audioRef.current.playUrl(url, 1000);
-  }, [activeWord, accent]);
+    playWordAudioFor(activeWord);
+  }, [activeWord, playWordAudioFor]);
 
   const playSentenceAudio = useCallback(() => {
-    if (!activeWord?.sentenceAudio) return;
-    audioRef.current.playUrl(activeWord.sentenceAudio);
-  }, [activeWord]);
+    playSentenceAudioFor(activeWord);
+  }, [activeWord, playSentenceAudioFor]);
 
-  // Official entry auto-play when entering a new quiz word
+  // Official entry audio policy:
+  // - Stage 1 new word (`new_context_choice`): auto-play Word Audio immediately followed by Example Sentence Audio (#5)
+  // - Stage 2 (`word_to_cn`) & review/spell: auto-play Word Audio
+  // - Stage 3 (`cn_to_word`): hold audio during question, auto-play Word Audio upon answering (in wiki stage)
   useEffect(() => {
-    if (state?.stage === "quiz" && activeWord) {
+    if (!state || !activeWord) return;
+    if (state.stage === "quiz") {
       setSpellInput("");
-      playWordAudio();
+      const wordUrl = selectWordAudioUrl(
+        { wordUs: activeWord.wordAudioUs, wordUk: activeWord.wordAudioUk },
+        accent
+      );
+      if (activeVariant === "new_context_choice") {
+        audioRef.current.playSequence([wordUrl, activeWord.sentenceAudio], 240);
+      } else if (activeVariant !== "cn_to_word") {
+        audioRef.current.playUrl(wordUrl, 1800);
+      } else {
+        audioRef.current.stop();
+      }
+    } else if (state.stage === "wiki" && activeVariant === "cn_to_word") {
+      playWordAudioFor(activeWord);
     }
-  }, [state?.stage, state?.currentIndex, activeWord?.topicId]);
+  }, [state?.stage, state?.currentIndex, activeWord?.topicId, activeVariant]);
 
   // Play settlement fanfare & submit study records to official Baicizhan server
   useEffect(() => {
@@ -576,14 +673,83 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   }, [activeWord, state, spellInput, applyAnswerWithSfx]);
 
   const handleAdvance = useCallback(() => {
+    audioRef.current.stop();
+    if (activeWord) {
+      setPreviousWord(activeWord);
+    }
     setState((prev) => (prev ? advanceToNextWord(prev) : prev));
-  }, []);
+  }, [activeWord]);
 
   const handleConfirmKill = useCallback(() => {
     setShowKillConfirm(false);
+    audioRef.current.stop();
     studySfx.playKill();
+    if (activeWord) {
+      setPreviousWord(activeWord);
+    }
     setState((prev) => (prev ? killCurrentWord(prev) : prev));
-  }, []);
+  }, [activeWord]);
+
+  const handleRequestKill = useCallback(() => {
+    if (!confirmBeforeKill) {
+      handleConfirmKill();
+    } else {
+      setShowKillConfirm(true);
+    }
+  }, [confirmBeforeKill, handleConfirmKill]);
+
+  const handleOpenPrevDetail = useCallback(async () => {
+    if (!previousWord) return;
+    setShowPrevDetail(true);
+    // Enrich with full WordDictV2 (phonetics, example sentence, translations) if loaded from summary metadata
+    if (!previousWord.accentUs && !previousWord.sentence) {
+      setLoadingPrevDetail(true);
+      try {
+        const res = await tauriApi.getTopicV2(
+          {
+            topicId: previousWord.topicId,
+            wordLevelId: previousWord.wordLevelId || launch.bookId,
+            tagId: previousWord.tagId || 0,
+          },
+          1
+        );
+        const basic = res.dict?.wordBasicInfo;
+        const firstSent = res.dict?.sentences?.[0];
+        const meanCn =
+          res.dict?.chnMeans
+            ?.map((m) => (m.meanType ? `${m.meanType} ${m.mean}` : m.mean))
+            .filter(Boolean)
+            .join("；") || previousWord.meanCn;
+        const meanEn =
+          res.dict?.enMeans
+            ?.map((m) => (m.meanType ? `${m.meanType} ${m.mean}` : m.mean))
+            .filter(Boolean)
+            .join("; ") || previousWord.meanEn;
+        setPreviousWord((cur) =>
+          cur && cur.topicId === previousWord.topicId
+            ? {
+                ...cur,
+                word: basic?.word || cur.word,
+                accentUs: basic?.accentUsa || cur.accentUs,
+                accentUk: basic?.accentUk || cur.accentUk,
+                meanCn,
+                meanEn,
+                sentence: firstSent?.sentence || cur.sentence,
+                sentenceTrans: firstSent?.sentenceTrans || cur.sentenceTrans,
+                wordAudioUs: basic?.accentUsaAudioUri || cur.wordAudioUs,
+                wordAudioUk: basic?.accentUkAudioUri || cur.wordAudioUk,
+                sentenceAudio: firstSent?.audioUri || cur.sentenceAudio,
+                imageUri: normalizeMediaUrl(firstSent?.imgUri) || cur.imageUri,
+              }
+            : cur
+        );
+      } catch {
+        // Keep available summary details
+      } finally {
+        setLoadingPrevDetail(false);
+      }
+    }
+  }, [previousWord, launch.bookId]);
 
   const handleDaka = async () => {
     const now = new Date();
@@ -607,6 +773,14 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
       if (!action) return;
 
       if (isEditableTarget(ev.target) && action !== "CONFIRM" && action !== "CANCEL") {
+        return;
+      }
+
+      if (showPrevDetail) {
+        if (action === "CANCEL" || ev.key === "Escape") {
+          ev.preventDefault();
+          setShowPrevDetail(false);
+        }
         return;
       }
 
@@ -663,7 +837,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           setState((p) => (p ? revealNextHint(p) : p));
         } else if (action === "KILL_WORD") {
           ev.preventDefault();
-          setShowKillConfirm(true);
+          handleRequestKill();
         }
       } else if (state.stage === "wiki") {
         if (action === "NEXT" || action === "CONFIRM") {
@@ -680,6 +854,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     state,
     activeWord,
     showKillConfirm,
+    showPrevDetail,
     launch.mode,
     closeStudy,
     playWordAudio,
@@ -688,12 +863,24 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     handleSubmitSpell,
     handleAdvance,
     handleConfirmKill,
+    handleRequestKill,
   ]);
+
+  const uniqueWordCount = useMemo(() => (state ? Object.keys(state.stats).length : 0), [state]);
+  const completedWordCount = useMemo(() => {
+    if (!state) return 0;
+    return Object.values(state.stats).filter((s) => s.completed || s.isKilled).length;
+  }, [state]);
 
   const progressPct = useMemo(() => {
     if (!state || state.queue.length === 0) return 0;
+    if (uniqueWordCount > 0 && launch.mode === "new") {
+      const totalStageWork = uniqueWordCount * 3;
+      const doneStageWork = Object.values(state.stats).reduce((acc, s) => acc + s.stagesPassed, 0);
+      return Math.min(100, Math.round((doneStageWork / totalStageWork) * 100));
+    }
     return Math.min(100, Math.round(((state.currentIndex + 1) / state.queue.length) * 100));
-  }, [state]);
+  }, [state, uniqueWordCount, launch.mode]);
 
   const spellPrompt = activeWord ? buildSpellPrompt(activeWord.word, "fill_blank") : null;
 
@@ -729,7 +916,11 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                     : t.study.modeSpell)}
             </strong>
             <span>
-              {state ? `${Math.min(state.currentIndex + 1, state.queue.length)} / ${state.queue.length}` : ""}
+              {state
+                ? launch.mode === "new"
+                  ? `已掌握 ${completedWordCount} / ${uniqueWordCount} 词`
+                  : `${Math.min(state.currentIndex + 1, state.queue.length)} / ${state.queue.length}`
+                : ""}
             </span>
           </div>
           <div className="m3-progress-track">
@@ -756,6 +947,15 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
 
         <button
           type="button"
+          className={`m3-chip study-topbar-chip ${showAudioPopover ? "selected" : ""}`}
+          onClick={() => setShowAudioPopover((v) => !v)}
+          title="调节英文发音与提示音音量"
+        >
+          <Sliders size={15} /> 音量
+        </button>
+
+        <button
+          type="button"
           className="m3-chip study-topbar-chip"
           onClick={() => setSfxEnabled((v) => !v)}
         >
@@ -772,6 +972,82 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
         </button>
       </header>
 
+      {/* Quick Audio Volume Popover inside Study Session */}
+      {showAudioPopover && settings && (
+        <div className="study-volume-popover m3-card-elevated">
+          <div className="flex-between" style={{ marginBottom: 10 }}>
+            <strong style={{ fontSize: 13 }}>音量调节</strong>
+            <button
+              type="button"
+              className="m3-btn m3-btn-tonal"
+              style={{ padding: "4px 10px", fontSize: 12 }}
+              onClick={() => setShowAudioPopover(false)}
+            >
+              完成
+            </button>
+          </div>
+          <label style={{ display: "block", marginBottom: 12 }}>
+            <div className="flex-between" style={{ fontSize: 12, marginBottom: 4 }}>
+              <span>英文发音</span>
+              <strong>{voiceVolume}%</strong>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={voiceVolume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                audioRef.current.setVolume(v / 100);
+                updateSettings({ ...settings, voiceVolume: v });
+              }}
+              style={{ width: "100%" }}
+            />
+          </label>
+          <label style={{ display: "block" }}>
+            <div className="flex-between" style={{ fontSize: 12, marginBottom: 4 }}>
+              <span>提示音</span>
+              <strong>{sfxVolume}%</strong>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={sfxVolume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                studySfx.setVolume(v / 100);
+                studySfx.playCorrect(1);
+                updateSettings({ ...settings, sfxVolume: v });
+              }}
+              style={{ width: "100%" }}
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Previous Word Quick-Inspect Bar (#3): visible at top of study page, click to inspect details */}
+      {previousWord && state?.stage !== "settlement" && (
+        <div className="study-prev-word-strip">
+          <button
+            type="button"
+            className="study-prev-word-btn"
+            onClick={handleOpenPrevDetail}
+            title="点击查看上一个单词的完整详情"
+          >
+            <History size={14} style={{ flexShrink: 0, color: "var(--md-primary)" }} />
+            <span style={{ color: "var(--md-on-surface-variant)", flexShrink: 0 }}>上一个：</span>
+            <strong>{previousWord.word}</strong>
+            {previousWord.meanCn && (
+              <span className="study-prev-word-mean">{previousWord.meanCn}</span>
+            )}
+            <ChevronRight size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+          </button>
+        </div>
+      )}
+
       <div className="study-body">
         <div className="study-stage-card">
           {loading && <div className="m3-card">{t.study.preparing}</div>}
@@ -786,11 +1062,11 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
             </div>
           )}
 
-          {/* QUIZ STAGE — 3 Responsive Option Layouts + Official Example Sentence Display */}
+          {/* QUIZ STAGE — Official 3-Stage New Word Question Types + 3 Responsive Option Layouts */}
           {!loading && state && state.stage === "quiz" && activeWord && (
             <div
               className={
-                launch.mode === "spell"
+                activeVariant === "spell"
                   ? "study-quiz-layout--grid-2x2"
                   : `study-quiz-layout--${effectiveLayout}`
               }
@@ -805,20 +1081,39 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   justifyContent: "center",
                 }}
               >
-                {launch.mode !== "spell" ? (
-                  <>
-                    <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: "-0.02em" }}>
-                      {activeWord.word}
+                {/* 3-Stage New Word Progression Indicator */}
+                {(activeWord.stageTotal ?? 1) > 1 && (
+                  <div
+                    className="flex-row"
+                    style={{ justifyContent: "center", marginBottom: 12, gap: 8 }}
+                  >
+                    <span className="m3-chip selected" style={{ fontSize: 12, padding: "4px 12px" }}>
+                      {activeVariant === "new_context_choice"
+                        ? "例句认词 · 1/3"
+                        : activeVariant === "word_to_cn"
+                          ? "看词选义 · 2/3"
+                          : "看义选词 · 3/3"}
+                    </span>
+                    <div className="flex-row" style={{ gap: 5 }}>
+                      {[1, 2, 3].map((step) => (
+                        <span
+                          key={step}
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: "50%",
+                            background:
+                              step <= (activeWord.stageStep ?? 1)
+                                ? "var(--md-primary)"
+                                : "var(--md-outline-variant)",
+                          }}
+                        />
+                      ))}
                     </div>
-                    {(activeWord.accentUs || activeWord.accentUk) && (
-                      <div style={{ fontSize: 14, color: "var(--md-on-surface-variant)", marginTop: 4 }}>
-                        {accent === "uk"
-                          ? activeWord.accentUk || activeWord.accentUs
-                          : activeWord.accentUs || activeWord.accentUk}
-                      </div>
-                    )}
-                  </>
-                ) : (
+                  </div>
+                )}
+
+                {activeVariant === "spell" ? (
                   <div>
                     <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>
                       {activeWord.meanCn}
@@ -834,39 +1129,72 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                       {spellPrompt?.maskedDisplay}
                     </div>
                   </div>
+                ) : activeVariant === "cn_to_word" ? (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "var(--md-on-surface-variant)",
+                        marginBottom: 8,
+                      }}
+                    >
+                      请选择对应的英文单词
+                    </div>
+                    <div style={{ fontSize: 28, fontWeight: 800, lineHeight: 1.4 }}>
+                      {activeWord.meanCn}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: "-0.02em" }}>
+                      {activeWord.word}
+                    </div>
+                    {(activeWord.accentUs || activeWord.accentUk) && (
+                      <div style={{ fontSize: 14, color: "var(--md-on-surface-variant)", marginTop: 4 }}>
+                        {accent === "uk"
+                          ? activeWord.accentUk || activeWord.accentUs
+                          : activeWord.accentUs || activeWord.accentUk}
+                      </div>
+                    )}
+                  </>
                 )}
 
-                {/* Official Question Example Sentence (shown directly on card when present) */}
-                {activeWord.sentence && (
-                  <div className="quiz-sentence-box">
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 15, lineHeight: 1.55 }}>
-                        {launch.mode === "spell"
-                          ? activeWord.sentence.replace(
-                              new RegExp(activeWord.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
-                              "_____"
-                            )
-                          : renderHighlightedSentence(activeWord.sentence, activeWord.word)}
-                      </div>
-                      {state.hintLevel >= 1 && activeWord.sentenceTrans && (
-                        <div style={{ fontSize: 13, color: "var(--md-on-surface-variant)", marginTop: 6 }}>
-                          {activeWord.sentenceTrans}
+                {/* Example Sentence Policy:
+                    - Stage 1 (`new_context_choice`) & spell: shown directly on card
+                    - Stage 2 (`word_to_cn`) & Stage 3 (`cn_to_word`): revealed cleanly on Hint */}
+                {activeWord.sentence &&
+                  (activeVariant === "new_context_choice" ||
+                    activeVariant === "spell" ||
+                    state.hintLevel >= 1) && (
+                    <div className="quiz-sentence-box">
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 15, lineHeight: 1.55 }}>
+                          {activeVariant === "spell" || activeVariant === "cn_to_word"
+                            ? activeWord.sentence.replace(
+                                new RegExp(activeWord.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
+                                "_____"
+                              )
+                            : renderHighlightedSentence(activeWord.sentence, activeWord.word)}
                         </div>
+                        {state.hintLevel >= 1 && activeWord.sentenceTrans && (
+                          <div style={{ fontSize: 13, color: "var(--md-on-surface-variant)", marginTop: 6 }}>
+                            {activeWord.sentenceTrans}
+                          </div>
+                        )}
+                      </div>
+                      {activeWord.sentenceAudio && activeVariant !== "cn_to_word" && (
+                        <button
+                          type="button"
+                          className="m3-btn m3-btn-tonal"
+                          style={{ minWidth: 44, minHeight: 44, padding: 10, flexShrink: 0 }}
+                          onClick={playSentenceAudio}
+                          title={t.study.audioSentence}
+                        >
+                          <Volume2 size={18} />
+                        </button>
                       )}
                     </div>
-                    {activeWord.sentenceAudio && (
-                      <button
-                        type="button"
-                        className="m3-btn m3-btn-tonal"
-                        style={{ minWidth: 44, minHeight: 44, padding: 10, flexShrink: 0 }}
-                        onClick={playSentenceAudio}
-                        title={t.study.audioSentence}
-                      >
-                        <Volume2 size={18} />
-                      </button>
-                    )}
-                  </div>
-                )}
+                  )}
 
                 {state.hintLevel >= 2 && activeWord.meanEn && (
                   <div className="m3-banner m3-banner-info" style={{ marginTop: 12, textAlign: "left" }}>
@@ -878,14 +1206,16 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   className="flex-row"
                   style={{ justifyContent: "center", marginTop: 20, gap: 12, flexWrap: "wrap" }}
                 >
-                  <button
-                    type="button"
-                    className="m3-btn m3-btn-tonal study-action-btn"
-                    onClick={playWordAudio}
-                  >
-                    <Volume2 size={18} /> {t.study.audioWord}
-                    {shortcuts.REPLAY_AUDIO && <span className="kbd-badge">{shortcuts.REPLAY_AUDIO}</span>}
-                  </button>
+                  {activeVariant !== "cn_to_word" && (
+                    <button
+                      type="button"
+                      className="m3-btn m3-btn-tonal study-action-btn"
+                      onClick={playWordAudio}
+                    >
+                      <Volume2 size={18} /> {t.study.audioWord}
+                      {shortcuts.REPLAY_AUDIO && <span className="kbd-badge">{shortcuts.REPLAY_AUDIO}</span>}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="m3-btn m3-btn-outlined study-action-btn"
@@ -897,7 +1227,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   <button
                     type="button"
                     className="m3-btn m3-btn-danger study-action-btn"
-                    onClick={() => setShowKillConfirm(true)}
+                    onClick={handleRequestKill}
                   >
                     <Scissors size={18} /> {t.study.killBtn}
                     {shortcuts.KILL_WORD && <span className="kbd-badge">{shortcuts.KILL_WORD}</span>}
@@ -905,7 +1235,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                 </div>
               </div>
 
-              {launch.mode === "spell" ? (
+              {activeVariant === "spell" ? (
                 <div className="m3-card" style={{ display: "flex", gap: 12 }}>
                   <input
                     className="m3-input"
@@ -932,6 +1262,8 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                 >
                   {activeWord.options.map((opt, idx) => {
                     const kbdKey = shortcuts[`SELECT_${idx + 1}` as keyof typeof shortcuts];
+                    const optionText =
+                      activeVariant === "cn_to_word" ? opt.wordLabel || opt.label : opt.label;
                     return (
                       <button
                         key={opt.topicId}
@@ -940,7 +1272,15 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                         onClick={() => handleSelectOption(opt)}
                       >
                         <span className="quiz-option-kbd">{kbdKey || idx + 1}</span>
-                        <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.45 }}>{opt.label}</div>
+                        <div
+                          style={{
+                            fontSize: activeVariant === "cn_to_word" ? 19 : 16,
+                            fontWeight: activeVariant === "cn_to_word" ? 700 : 600,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {optionText}
+                        </div>
                       </button>
                     );
                   })}
@@ -1042,7 +1382,57 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
         </div>
       </div>
 
-      {/* Kill Confirmation Dialog */}
+      {/* Previous Word Detail Modal (#3) */}
+      {showPrevDetail && previousWord && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.48)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 85,
+            padding: 20,
+          }}
+          onClick={() => setShowPrevDetail(false)}
+        >
+          <div
+            style={{
+              maxWidth: 720,
+              width: "100%",
+              maxHeight: "86vh",
+              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex-between" style={{ padding: "0 4px" }}>
+              <span className="m3-chip selected">上一个单词详情</span>
+              <button
+                type="button"
+                className="m3-btn m3-btn-tonal"
+                style={{ padding: "7px 14px" }}
+                onClick={() => setShowPrevDetail(false)}
+              >
+                <X size={16} /> 关闭
+              </button>
+            </div>
+            {loadingPrevDetail && <div className="m3-card">{t.app.loading}</div>}
+            <WordDetailPanel
+              word={previousWord}
+              bookId={launch.bookId}
+              entitlements={entitlements}
+              onPlayWord={() => playWordAudioFor(previousWord)}
+              onPlaySentence={() => playSentenceAudioFor(previousWord)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Kill Confirmation Dialog (#7: supports disabling future prompts) */}
       {showKillConfirm && (
         <div
           style={{
@@ -1056,12 +1446,12 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
             padding: 20,
           }}
         >
-          <div className="m3-card-elevated" style={{ maxWidth: 420, width: "100%" }}>
+          <div className="m3-card-elevated" style={{ maxWidth: 440, width: "100%" }}>
             <h3 style={{ margin: "0 0 8px" }}>{t.study.killConfirmTitle}</h3>
             <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--md-on-surface-variant)", lineHeight: 1.5 }}>
               {t.study.killConfirmBody}
             </p>
-            <div className="flex-row" style={{ justifyContent: "flex-end" }}>
+            <div className="flex-row flex-wrap" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button
                 type="button"
                 className="m3-btn m3-btn-outlined"
@@ -1069,6 +1459,18 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               >
                 {t.app.cancel}
               </button>
+              {settings && (
+                <button
+                  type="button"
+                  className="m3-btn m3-btn-tonal"
+                  onClick={() => {
+                    updateSettings({ ...settings, confirmBeforeKill: false });
+                    handleConfirmKill();
+                  }}
+                >
+                  直接斩且不再提示
+                </button>
+              )}
               <button type="button" className="m3-btn m3-btn-danger" onClick={handleConfirmKill}>
                 {t.app.confirm}
               </button>

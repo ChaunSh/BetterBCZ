@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Volume2, X } from "lucide-react";
 import { StudyAudioController } from "../core/audio/studyAudioController";
+import { useAppStore } from "../stores/appStore";
 
 export interface NebulaWordItem {
   topicId: number;
@@ -120,6 +121,7 @@ function createGlowDotTexture(color: string): THREE.CanvasTexture {
  * - True 3D PerspectiveCamera scaling + smooth depth opacity + 3D quaternion drag/inertia + Raycaster picking
  */
 export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyText }) => {
+  const { settings } = useAppStore();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<StudyAudioController | null>(null);
   const [selected, setSelected] = useState<NebulaWordItem | null>(null);
@@ -143,6 +145,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
   const playAudio = (item: NebulaWordItem) => {
     if (!item.audioUri) return;
     if (!audioRef.current) audioRef.current = new StudyAudioController();
+    audioRef.current.setVolume((settings?.voiceVolume ?? 100) / 100);
     audioRef.current.playUrl(item.audioUri);
   };
 

@@ -865,6 +865,18 @@ pub async fn strategy_get_entitlements(
 }
 
 #[tauri::command]
+pub async fn strategy_query_free_quota(
+    state: State<'_, AppState>,
+    scene_keys: Vec<String>,
+) -> Result<Vec<resource::CardPointFreeQuotaResult>, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    resource::query_card_point_free_count(&state.thrift, &ctx, &sess.access_token, &scene_keys)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
 pub async fn strategy_consume_free_quota(
     state: State<'_, AppState>,
     scene_key: String,

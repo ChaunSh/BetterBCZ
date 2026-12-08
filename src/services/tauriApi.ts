@@ -436,6 +436,14 @@ export interface CardPointFreeConsumeResult {
   failureReason: string;
 }
 
+export interface CardPointFreeQuotaResult {
+  sceneKey: string;
+  totalCount: number;
+  remainingCount: number;
+  windowStartTime: number;
+  refreshTime: number;
+}
+
 export interface ReminderSettings {
   enabled: boolean;
   hour: number;
@@ -461,6 +469,9 @@ export interface AppSettings {
   githubRepoUrl: string;
   githubClientId: string;
   reminder: ReminderSettings;
+  voiceVolume: number;
+  sfxVolume: number;
+  confirmBeforeKill: boolean;
 }
 
 export interface LogEntry {
@@ -642,6 +653,8 @@ export const tauriApi = {
   getWordRadio: (bookId: number, pageSize = 20, page = 1) =>
     invoke<WordRadioTopicPage>("resource_get_word_radio", { bookId, pageSize, page }),
   getEntitlements: () => invoke<UserEntitlementInfos>("strategy_get_entitlements"),
+  queryFreeQuota: (sceneKeys: string[]) =>
+    invoke<CardPointFreeQuotaResult[]>("strategy_query_free_quota", { sceneKeys }),
   consumeFreeQuota: (sceneKey: string) =>
     invoke<CardPointFreeConsumeResult>("strategy_consume_free_quota", { sceneKey }),
 
