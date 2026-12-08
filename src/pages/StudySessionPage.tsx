@@ -652,10 +652,10 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
         <button
           type="button"
           className="m3-btn m3-btn-tonal"
-          style={{ padding: "8px 14px" }}
+          style={{ minHeight: 40, padding: "9px 16px", fontSize: 14 }}
           onClick={() => closeStudy(true)}
         >
-          <X size={16} /> {t.study.exitSession}
+          <X size={17} /> {t.study.exitSession}
         </button>
 
         <div style={{ flex: 1, minWidth: 140 }}>
@@ -686,29 +686,26 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
         {launch.mode !== "spell" && (
           <button
             type="button"
-            className="m3-chip"
-            style={{ cursor: "pointer" }}
+            className="m3-chip study-topbar-chip"
             onClick={cycleLayoutPref}
             title="切换选项排列模式（自动 / 四宫格 / 右侧四行 / 底部四行）"
           >
-            <LayoutGrid size={13} /> {layoutLabel}
+            <LayoutGrid size={15} /> {layoutLabel}
           </button>
         )}
 
         <button
           type="button"
-          className="m3-chip"
-          style={{ cursor: "pointer" }}
+          className="m3-chip study-topbar-chip"
           onClick={() => setSfxEnabled((v) => !v)}
         >
-          {sfxEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+          {sfxEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
           {sfxEnabled ? t.study.sfxOn : t.study.sfxOff}
         </button>
 
         <button
           type="button"
-          className="m3-chip"
-          style={{ cursor: "pointer" }}
+          className="m3-chip study-topbar-chip"
           onClick={() => setAccent((a) => (a === "us" ? "uk" : "us"))}
         >
           {accent === "us" ? t.study.accentUs : t.study.accentUk}
@@ -801,11 +798,11 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                       <button
                         type="button"
                         className="m3-btn m3-btn-tonal"
-                        style={{ padding: "7px 10px", flexShrink: 0 }}
+                        style={{ minWidth: 44, minHeight: 44, padding: 10, flexShrink: 0 }}
                         onClick={playSentenceAudio}
                         title={t.study.audioSentence}
                       >
-                        <Volume2 size={15} />
+                        <Volume2 size={18} />
                       </button>
                     )}
                   </div>
@@ -819,26 +816,30 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
 
                 <div
                   className="flex-row"
-                  style={{ justifyContent: "center", marginTop: 16, flexWrap: "wrap" }}
+                  style={{ justifyContent: "center", marginTop: 20, gap: 12, flexWrap: "wrap" }}
                 >
-                  <button type="button" className="m3-btn m3-btn-tonal" onClick={playWordAudio}>
-                    <Volume2 size={16} /> {t.study.audioWord}
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn-tonal study-action-btn"
+                    onClick={playWordAudio}
+                  >
+                    <Volume2 size={18} /> {t.study.audioWord}
                     {shortcuts.REPLAY_AUDIO && <span className="kbd-badge">{shortcuts.REPLAY_AUDIO}</span>}
                   </button>
                   <button
                     type="button"
-                    className="m3-btn m3-btn-outlined"
+                    className="m3-btn m3-btn-outlined study-action-btn"
                     onClick={() => setState((p) => (p ? revealNextHint(p) : p))}
                   >
-                    <HelpCircle size={16} /> {t.study.hintBtn}
+                    <HelpCircle size={18} /> {t.study.hintBtn}
                     {shortcuts.HINT && <span className="kbd-badge">{shortcuts.HINT}</span>}
                   </button>
                   <button
                     type="button"
-                    className="m3-btn m3-btn-danger"
+                    className="m3-btn m3-btn-danger study-action-btn"
                     onClick={() => setShowKillConfirm(true)}
                   >
-                    <Scissors size={16} /> {t.study.killBtn}
+                    <Scissors size={18} /> {t.study.killBtn}
                     {shortcuts.KILL_WORD && <span className="kbd-badge">{shortcuts.KILL_WORD}</span>}
                   </button>
                 </div>
@@ -878,10 +879,8 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                         className="quiz-option-card"
                         onClick={() => handleSelectOption(opt)}
                       >
-                        <span className="kbd-badge" style={{ flexShrink: 0 }}>
-                          {kbdKey || idx + 1}
-                        </span>
-                        <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.4 }}>{opt.label}</div>
+                        <span className="quiz-option-kbd">{kbdKey || idx + 1}</span>
+                        <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.45 }}>{opt.label}</div>
                       </button>
                     );
                   })}

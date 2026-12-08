@@ -35,7 +35,6 @@ export const HomePage: React.FC = () => {
 
   const currentBook = activeBookId ? booksById[activeBookId] : null;
 
-  // Populate the Nebula Word Cloud with real words from WordListWordMetaV2 / V3 (every word has text + meaning + audio)
   useEffect(() => {
     if (!activeBookId) {
       setCloudWords([]);
@@ -47,7 +46,7 @@ export const HomePage: React.FC = () => {
         const metaV3 = await tauriApi.getWordMetaV3(activeBookId).catch(() => []);
         if (metaV3.length > 0 && alive) {
           setCloudWords(
-            metaV3.slice(0, 42).map((m) => ({
+            metaV3.slice(0, 32).map((m) => ({
               topicId: m.topicKey.topicId,
               word: m.word,
               meanCn: m.meanCn,
@@ -58,7 +57,7 @@ export const HomePage: React.FC = () => {
         }
 
         const roadmap = await tauriApi.getRoadmapV2(activeBookId);
-        const slice = roadmap.slice(0, 40);
+        const slice = roadmap.slice(0, 32);
         if (slice.length === 0 || !alive) return;
 
         const metaV2 = await tauriApi
@@ -122,222 +121,161 @@ export const HomePage: React.FC = () => {
   const progressPct = total > 0 ? Math.min(100, Math.round((learned / total) * 100)) : 0;
 
   return (
-    <div className="page-container home-nebula-layout">
-      {/* Compact Top Bar: Book Switcher + Streak + Sync */}
-      <div className="flex-between flex-wrap" style={{ gap: 10 }}>
-        <button
-          type="button"
-          className="m3-btn m3-btn-tonal"
-          style={{ padding: "8px 16px" }}
-          onClick={() => setActiveTab("wordbooks")}
-        >
-          <BookOpen size={16} />
-          <strong>{currentBook?.name ?? (activeBookId ? `Book #${activeBookId}` : t.home.goSelectBook)}</strong>
-          <ChevronRight size={15} />
-        </button>
+    <div className="home-canvas-stage">
+      {/* FULL-SCREEN INTERACTIVE 3D NEBULA WORD CLOUD BACKGROUND */}
+      {activeBookId && <WordCloudCanvas words={cloudWords} emptyText={t.app.loading} />}
 
-        <div className="flex-row">
-          {winStreak && winStreak.winStreakDays > 0 && (
-            <span className="m3-chip m3-chip-warning">
-              <Flame size={15} /> {t.home.streakDays} {winStreak.winStreakDays}
-            </span>
-          )}
-          {studyHome?.today.finished && (
-            <span className="m3-chip m3-chip-success">
-              <CheckCircle2 size={14} /> {t.home.todayFinished}
-            </span>
-          )}
-          <button
-            type="button"
-            className="m3-btn m3-btn-outlined"
-            style={{ padding: "7px 14px", fontSize: 13 }}
-            onClick={() => refreshHomeData()}
-            disabled={loadingHome}
-          >
-            <RefreshCw size={14} /> {t.home.refreshHome}
-          </button>
-        </div>
-      </div>
+      {/* FLOATING CONTROL DOCK — Bottom-Right on Desktop/Tablet, Bottom-Center on Mobile */}
+      <aside className="home-floating-dock">
+        {homeError && (
+          <div className="m3-banner m3-banner-error" style={{ padding: "8px 12px", fontSize: 12 }}>
+            {homeError}
+          </div>
+        )}
 
-      {homeError && <div className="m3-banner m3-banner-error">{homeError}</div>}
-
-      {!activeBookId ? (
-        <div className="m3-card-elevated" style={{ textAlign: "center", padding: 40 }}>
-          <BookOpen size={38} style={{ color: "var(--md-primary)", marginBottom: 12 }} />
-          <p style={{ margin: "0 0 18px", fontSize: 15 }}>{t.home.noBookSelected}</p>
-          <button
-            type="button"
-            className="m3-btn m3-btn-filled m3-btn-lg"
-            onClick={() => setActiveTab("wordbooks")}
-          >
-            {t.home.goSelectBook}
-          </button>
-        </div>
-      ) : (
-        <div className="home-hero-grid">
-          {/* PRIMARY VISUAL HERO: Original-style 3D Nebula Word Cloud */}
-          <section className="m3-card-elevated home-nebula-hero" style={{ padding: 12 }}>
-            <WordCloudCanvas words={cloudWords} emptyText={t.app.loading} height={440} />
-          </section>
-
-          {/* Compact Docked Progress Card & Study Action Panel */}
-          <aside className="home-action-dock">
-            <div className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div className="flex-between">
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.currentBook}
-                  </div>
-                  <div style={{ fontSize: 18, fontWeight: 800, marginTop: 2 }}>
-                    {currentBook?.name ?? `Book #${activeBookId}`}
-                  </div>
-                </div>
-                <span className="m3-chip selected" style={{ fontSize: 13 }}>
-                  {progressPct}%
-                </span>
-              </div>
-
-              <div className="m3-progress-track">
-                <div className="m3-progress-fill" style={{ width: `${progressPct}%` }} />
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                  gap: 8,
-                  textAlign: "center",
-                }}
-              >
-                <div
-                  style={{
-                    padding: "10px 6px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <div style={{ fontSize: 20, fontWeight: 800 }}>{learned}</div>
-                  <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.progressLearned}
-                  </div>
-                </div>
-                <div
-                  style={{
-                    padding: "10px 6px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <div style={{ fontSize: 20, fontWeight: 800 }}>{mastered}</div>
-                  <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.progressMastered}
-                  </div>
-                </div>
-                <div
-                  style={{
-                    padding: "10px 6px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <div style={{ fontSize: 20, fontWeight: 800 }}>{total}</div>
-                  <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.progressTotal}
-                  </div>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                  gap: 8,
-                }}
-              >
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.todayNew}
-                  </div>
-                  <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2 }}>
-                    {studyHome?.today.learned ?? 0} / {studyHome?.today.learningPlan ?? 0}
-                  </div>
-                </div>
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: "var(--md-radius-md)",
-                    background: "var(--md-surface-container)",
-                  }}
-                >
-                  <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>
-                    {t.home.todayReview}
-                  </div>
-                  <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2 }}>
-                    {studyHome?.today.reviewed ?? 0} / {studyHome?.today.reviewPlan ?? 0}
-                  </div>
-                </div>
-              </div>
-
-              {/* Primary CTA Buttons */}
+        {!activeBookId ? (
+          <div className="home-glass-card" style={{ textAlign: "center", padding: 24 }}>
+            <BookOpen size={32} style={{ color: "var(--md-primary)", marginBottom: 10 }} />
+            <p style={{ margin: "0 0 14px", fontSize: 14 }}>{t.home.noBookSelected}</p>
+            <button
+              type="button"
+              className="m3-btn m3-btn-filled m3-btn-lg"
+              style={{ width: "100%" }}
+              onClick={() => setActiveTab("wordbooks")}
+            >
+              {t.home.goSelectBook}
+            </button>
+          </div>
+        ) : (
+          <div className="home-glass-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {/* Book Header + Streak + Sync */}
+            <div className="flex-between" style={{ gap: 8 }}>
               <button
                 type="button"
-                className="m3-btn m3-btn-filled m3-btn-lg"
-                style={{ width: "100%" }}
-                onClick={() => launchStudy({ mode: "new", bookId: activeBookId })}
+                className="m3-btn m3-btn-tonal"
+                style={{ padding: "7px 12px", fontSize: 13, minWidth: 0, maxWidth: "68%" }}
+                onClick={() => setActiveTab("wordbooks")}
               >
-                <Play size={18} /> {t.home.startStudy}
+                <BookOpen size={15} style={{ flexShrink: 0 }} />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {currentBook?.name ?? `Book #${activeBookId}`}
+                </span>
+                <ChevronRight size={14} style={{ flexShrink: 0 }} />
               </button>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <button
-                  type="button"
-                  className="m3-btn m3-btn-tonal"
-                  onClick={() => launchStudy({ mode: "review", bookId: activeBookId })}
-                >
-                  <RotateCcw size={15} /> {t.home.startReview}
-                </button>
-                <button
-                  type="button"
-                  className="m3-btn m3-btn-tonal"
-                  onClick={() => launchStudy({ mode: "spell", bookId: activeBookId })}
-                >
-                  <Keyboard size={15} /> {t.home.startSpell}
-                </button>
-              </div>
-            </div>
-
-            {/* Compact Together Study Entry */}
-            <div className="m3-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div className="flex-between">
-                <div className="flex-row">
-                  <Users size={16} style={{ color: "var(--md-primary)" }} />
-                  <strong>{t.home.togetherStudy}</strong>
-                </div>
+              <div className="flex-row" style={{ gap: 6 }}>
+                {winStreak && winStreak.winStreakDays > 0 && (
+                  <span className="m3-chip m3-chip-warning" style={{ padding: "4px 10px" }}>
+                    <Flame size={13} /> {winStreak.winStreakDays}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="m3-btn m3-btn-outlined"
-                  style={{ padding: "6px 14px", fontSize: 12 }}
-                  disabled={openingTogether}
-                  onClick={handleOpenTogetherStudy}
+                  style={{ padding: "6px 9px" }}
+                  onClick={() => refreshHomeData()}
+                  disabled={loadingHome}
+                  title={t.home.refreshHome}
                 >
-                  {t.app.openExternal}
+                  <RefreshCw size={14} />
                 </button>
               </div>
-              {togetherStatus && (
-                <div className="m3-banner m3-banner-info" style={{ padding: "8px 12px", fontSize: 12 }}>
-                  {togetherStatus}
-                </div>
-              )}
             </div>
-          </aside>
-        </div>
-      )}
+
+            {/* Real Progress Bar & Metrics */}
+            <div>
+              <div className="flex-between" style={{ fontSize: 12, marginBottom: 6 }}>
+                <span style={{ color: "var(--md-on-surface-variant)" }}>
+                  {t.home.progressLearned} <strong>{learned}</strong> / {total} · {t.home.progressMastered}{" "}
+                  <strong>{mastered}</strong>
+                </span>
+                <strong style={{ color: "var(--md-primary)" }}>{progressPct}%</strong>
+              </div>
+              <div className="m3-progress-track">
+                <div className="m3-progress-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+
+            {/* Today's New & Review Counters */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "var(--md-radius-md)",
+                  background: "var(--md-surface-container)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>{t.home.todayNew}</div>
+                <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                  {studyHome?.today.learned ?? 0} / {studyHome?.today.learningPlan ?? 0}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "var(--md-radius-md)",
+                  background: "var(--md-surface-container)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "var(--md-on-surface-variant)" }}>{t.home.todayReview}</div>
+                <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                  {studyHome?.today.reviewed ?? 0} / {studyHome?.today.reviewPlan ?? 0}
+                </div>
+              </div>
+            </div>
+
+            {studyHome?.today.finished && (
+              <div className="m3-chip m3-chip-success" style={{ alignSelf: "flex-start" }}>
+                <CheckCircle2 size={14} /> {t.home.todayFinished}
+              </div>
+            )}
+
+            {/* Primary Study Launch CTA + Secondary Modes */}
+            <button
+              type="button"
+              className="m3-btn m3-btn-filled m3-btn-lg"
+              style={{ width: "100%" }}
+              onClick={() => launchStudy({ mode: "new", bookId: activeBookId })}
+            >
+              <Play size={18} /> {t.home.startStudy}
+            </button>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+              <button
+                type="button"
+                className="m3-btn m3-btn-tonal"
+                style={{ padding: "10px 8px", fontSize: 13 }}
+                onClick={() => launchStudy({ mode: "review", bookId: activeBookId })}
+              >
+                <RotateCcw size={14} /> 复习
+              </button>
+              <button
+                type="button"
+                className="m3-btn m3-btn-tonal"
+                style={{ padding: "10px 8px", fontSize: 13 }}
+                onClick={() => launchStudy({ mode: "spell", bookId: activeBookId })}
+              >
+                <Keyboard size={14} /> 拼写
+              </button>
+              <button
+                type="button"
+                className="m3-btn m3-btn-outlined"
+                style={{ padding: "10px 8px", fontSize: 13 }}
+                disabled={openingTogether}
+                onClick={handleOpenTogetherStudy}
+              >
+                <Users size={14} /> {t.home.togetherStudy}
+              </button>
+            </div>
+
+            {togetherStatus && (
+              <div className="m3-banner m3-banner-info" style={{ padding: "8px 10px", fontSize: 12 }}>
+                {togetherStatus}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
     </div>
   );
 };

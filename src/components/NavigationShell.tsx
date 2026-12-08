@@ -60,7 +60,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({ children }) =>
         </div>
       </aside>
 
-      <main className="app-main">{children}</main>
+      <main className={`app-main ${activeTab === "home" ? "app-main--home" : ""}`}>{children}</main>
 
       <nav className="bottom-nav" aria-label="底部导航">
         {items.map((item) => (
