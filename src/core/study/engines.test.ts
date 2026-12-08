@@ -15,6 +15,7 @@ import { selectWordAudioUrl } from "../audio/studyAudioController";
 import { evaluateWikiModuleAccess } from "../wiki/entitlementGuard";
 import { resolveQuizLayout } from "./quizLayout";
 import { formatWinStreakDate, shouldSubmitTodayWinStreak } from "./winStreak";
+import { selectStudyBatch } from "./wordQueueSelector";
 
 function sampleCard(topicId: number, word: string): StudyWordCard {
   return {
@@ -137,5 +138,79 @@ describe("Core Study Engines", () => {
     expect(
       shouldSubmitTodayWinStreak(10, { ...enabledNotYetToday, enable: 0 }, today)
     ).toBe(false);
+  });
+
+  it("excludes words already learned in either GameApiService or Classic mode on next New Study", () => {
+    const roadmap = Array.from({ length: 25 }, (_, i) => ({
+      topicId: 100 + i,
+      wordLevelId: 1,
+      tagId: 0,
+      options: [],
+    }));
+
+    // Round-mode records for the first 10 words (100..109)
+    const gameRecords = Array.from({ length: 10 }, (_, i) => ({
+      topicId: 100 + i,
+      stage: 2,
+      isKilled: false,
+      halfTime: 1,
+      nextReviewTime: 2_000_000_000,
+      learnTime: 1_700_000_000,
+      lastModifyTime: 1_700_000_000_000,
+      correctTimes: 1,
+      attemptTimes: 1,
+      usageTime: 4,
+      reviewCount: 1,
+    }));
+
+    const nextNewBatch = selectStudyBatch({
+      mode: "new",
+      bookId: 1,
+      roadmap,
+      gameRecords,
+      classicRecords: [],
+      batchSize: 10,
+    });
+    expect(nextNewBatch.map((w) => w.topicId)).toEqual([
+      110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+    ]);
+
+    // Classic-mode completed today records (score >= 3, spanDays = 0) should also be skipped
+    const classicRecords = [
+      {
+        topicId: 110,
+        score: 3,
+        usedTime: 5,
+        wrongTimes: 0,
+        doneTimes: 1,
+        spanDays: 0,
+        updateDays: 0,
+        createdAt: 1_700_000_000,
+        spellScore: 0,
+        listeningScore: 0,
+        chnScore: 0,
+        reviewRound: 1,
+      },
+    ];
+    const nextAfterClassic = selectStudyBatch({
+      mode: "new",
+      bookId: 1,
+      roadmap,
+      gameRecords,
+      classicRecords,
+      batchSize: 5,
+    });
+    expect(nextAfterClassic.map((w) => w.topicId)).toEqual([111, 112, 113, 114, 115]);
+
+    // Review mode prioritizes due GameApiService learned words
+    const reviewBatch = selectStudyBatch({
+      mode: "review",
+      bookId: 1,
+      roadmap,
+      gameRecords,
+      batchSize: 5,
+      nowSec: 2_100_000_000,
+    });
+    expect(reviewBatch.map((w) => w.topicId)).toEqual([100, 101, 102, 103, 104]);
   });
 });

@@ -156,7 +156,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
     const initW = Math.max(1, container.clientWidth);
     const initH = Math.max(1, container.clientHeight);
     const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.1, 100);
-    camera.position.set(0, 0, initW <= 820 ? 11.4 : 9.4);
+    camera.position.set(0, 0, initW <= 820 ? 13.0 : 11.4);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -187,20 +187,20 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
 
     const updateLayoutOffset = (w: number, h: number) => {
       const isMobile = w <= 820;
-      skeletonGroup.position.set(0, isMobile ? 0.85 : 0.12, 0);
-      camera.position.z = isMobile ? 11.6 : 9.4;
+      skeletonGroup.position.set(isMobile ? 0 : -0.45, isMobile ? 0.95 : 0.2, 0);
+      camera.position.z = isMobile ? 13.0 : 11.4;
       camera.aspect = Math.max(0.1, w / Math.max(1, h));
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     updateLayoutOffset(initW, initH);
 
-    // 10 spacious nodes on a graceful wide 3D ellipsoid (clean & uncrowded like the reference)
+    // 10 spacious nodes on a compact, well-proportioned 3D ellipsoid
     const displayList = words.slice(0, 10);
     const n = displayList.length;
-    const radiusX = 3.45;
-    const radiusY = 2.65;
-    const radiusZ = 2.85;
+    const radiusX = 2.65;
+    const radiusY = 2.05;
+    const radiusZ = 2.2;
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
     const dotTexture = createGlowDotTexture(primaryHex);
@@ -224,7 +224,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
         opacity: 0.9,
       });
       const dotSprite = new THREE.Sprite(dotMat);
-      dotSprite.scale.set(0.32, 0.32, 1);
+      dotSprite.scale.set(0.24, 0.24, 1);
       spritesGroup.add(dotSprite);
 
       const { texture: labelTex, aspect } = createCleanWordTexture(item.word, primaryHex);
@@ -235,8 +235,8 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
         opacity: 0.95,
       });
       const labelSprite = new THREE.Sprite(labelMat);
-      const baseLabelH = 0.54;
-      const baseLabelW = Math.min(3.4, baseLabelH * aspect);
+      const baseLabelH = 0.42;
+      const baseLabelW = Math.min(2.7, baseLabelH * aspect);
       labelSprite.scale.set(baseLabelW, baseLabelH, 1);
       spritesGroup.add(labelSprite);
 
@@ -368,7 +368,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      camera.position.z = Math.max(7.2, Math.min(13.5, camera.position.z + e.deltaY * 0.0035));
+      camera.position.z = Math.max(7.5, Math.min(16.5, camera.position.z + e.deltaY * 0.0035));
     };
 
     const dom = renderer.domElement;
@@ -405,7 +405,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
         tmpWorld.copy(nd.localPos).applyMatrix4(skeletonGroup.matrixWorld);
         nd.dotSprite.position.copy(tmpWorld);
         // Word label always floats cleanly right above its 3D dot at exact 3D depth
-        nd.labelSprite.position.set(tmpWorld.x, tmpWorld.y + 0.3, tmpWorld.z);
+        nd.labelSprite.position.set(tmpWorld.x, tmpWorld.y + 0.24, tmpWorld.z);
 
         const depthNorm = THREE.MathUtils.clamp((tmpWorld.z + radiusZ) / (radiusZ * 2), 0, 1);
         const isSel = activeSel === nd.item.topicId;
@@ -417,7 +417,7 @@ export const WordCloudCanvas: React.FC<WordCloudCanvasProps> = ({ words, emptyTe
 
         const boost = isSel ? 1.18 : isHover ? 1.08 : 1.0;
         nd.labelSprite.scale.set(nd.baseLabelW * boost, nd.baseLabelH * boost, 1);
-        const dotScale = (isSel ? 0.42 : 0.3) * (0.78 + depthNorm * 0.35);
+        const dotScale = (isSel ? 0.34 : 0.23) * (0.78 + depthNorm * 0.35);
         nd.dotSprite.scale.set(dotScale, dotScale, 1);
       }
 

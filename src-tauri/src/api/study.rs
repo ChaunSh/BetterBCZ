@@ -63,6 +63,25 @@ pub struct UserLearnedWordInfo {
     pub review_round: i32,
 }
 
+/// Exact Thrift schema of `UserDoneWordRecord` used by `UserStudyApiService.update_done_data`
+/// (verified from `classes14.dex` `UserDoneWordRecord$_Fields`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDoneWordRecord {
+    pub word_topic_id: i32,
+    pub current_score: i32,
+    pub span_days: i32,
+    pub used_time: i32,
+    pub done_times: i32,
+    pub wrong_times: i32,
+    pub is_first_do_at_today: i32,
+    pub tag_id: i32,
+    pub spell_score: i32,
+    pub listening_score: i32,
+    pub chn_score: i32,
+    pub review_round: i32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WinStreakStatus {
@@ -269,7 +288,7 @@ pub async fn update_done_data(
     ctx: &ClientContext,
     access_token: &str,
     last_sync_at: i64,
-    records: &[UserLearnedWordInfo],
+    records: &[UserDoneWordRecord],
     current_word_level_id: i32,
     is_today_completed: bool,
 ) -> Result<i32, RpcError> {
@@ -285,14 +304,14 @@ pub async fn update_done_data(
                 w.write_i64_field(1, last_sync_at);
                 w.write_list_field(2, CompactType::Struct, records, |w, rec| {
                     w.write_struct_begin();
-                    w.write_i32_field(1, rec.topic_id);
-                    w.write_i32_field(2, rec.score);
-                    w.write_i32_field(3, rec.used_time);
-                    w.write_i32_field(4, rec.wrong_times);
+                    w.write_i32_field(1, rec.word_topic_id);
+                    w.write_i32_field(2, rec.current_score);
+                    w.write_i32_field(3, rec.span_days);
+                    w.write_i32_field(4, rec.used_time);
                     w.write_i32_field(5, rec.done_times);
-                    w.write_i32_field(6, rec.span_days);
-                    w.write_i32_field(7, rec.update_days);
-                    w.write_i64_field(8, rec.created_at);
+                    w.write_i32_field(6, rec.wrong_times);
+                    w.write_i32_field(7, rec.is_first_do_at_today);
+                    w.write_i32_field(8, rec.tag_id);
                     w.write_i32_field(9, rec.spell_score);
                     w.write_i32_field(10, rec.listening_score);
                     w.write_i32_field(11, rec.chn_score);

@@ -121,6 +121,21 @@ export interface UserLearnedWordInfo {
   reviewRound: number;
 }
 
+export interface UserDoneWordRecord {
+  wordTopicId: number;
+  currentScore: number;
+  spanDays: number;
+  usedTime: number;
+  doneTimes: number;
+  wrongTimes: number;
+  isFirstDoAtToday: number;
+  tagId: number;
+  spellScore: number;
+  listeningScore: number;
+  chnScore: number;
+  reviewRound: number;
+}
+
 export interface WinStreakStatus {
   enable: number;
   winStreakDays: number;
@@ -559,7 +574,7 @@ export const tauriApi = {
   getLearnedWords: (bookId: number) => invoke<UserLearnedWordInfo[]>("study_get_learned_words", { bookId }),
   updateDoneData: (
     lastSyncAt: number,
-    records: UserLearnedWordInfo[],
+    records: UserDoneWordRecord[],
     currentWordLevelId: number,
     isTodayCompleted: boolean
   ) =>

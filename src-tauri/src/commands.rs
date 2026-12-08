@@ -394,7 +394,7 @@ pub async fn study_get_learned_words(
 pub async fn study_update_done_data(
     state: State<'_, AppState>,
     last_sync_at: i64,
-    records: Vec<study::UserLearnedWordInfo>,
+    records: Vec<study::UserDoneWordRecord>,
     current_word_level_id: i32,
     is_today_completed: bool,
 ) -> Result<i32, String> {

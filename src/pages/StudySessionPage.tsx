@@ -17,6 +17,7 @@ import { useAppStore, type ActiveStudyLaunch } from "../stores/appStore";
 import {
   tauriApi,
   type StudyRecordItem,
+  type UserDoneWordRecord,
   type UserLearnedWordInfo,
   type WordListWordMetaV2,
 } from "../services/tauriApi";
@@ -25,7 +26,6 @@ import {
   computeCorrectRatePercent,
   createStudySession,
   currentWord,
-  isClassicWordPending,
   killCurrentWord,
   revealNextHint,
   submitAnswer,
@@ -33,6 +33,7 @@ import {
   type StudySessionState,
   type StudyWordCard,
 } from "../core/study/sessionMachine";
+import { selectStudyBatch } from "../core/study/wordQueueSelector";
 import { buildSpellPrompt, evaluateSpelling } from "../core/study/spellEngine";
 import {
   normalizeMediaUrl,
@@ -75,7 +76,16 @@ function renderHighlightedSentence(sentence: string, targetWord: string): React.
 
 export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) => {
   const { t, fmt } = useI18n();
-  const { session, shortcuts, entitlements, studyHome, winStreak, setWinStreak, closeStudy } = useAppStore();
+  const {
+    session,
+    shortcuts,
+    entitlements,
+    selectedPlans,
+    studyHome,
+    winStreak,
+    setWinStreak,
+    closeStudy,
+  } = useAppStore();
 
   const [state, setState] = useState<StudySessionState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -94,9 +104,16 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const [streakUpdatedDays, setStreakUpdatedDays] = useState<number | null>(null);
   const [dakaMsg, setDakaMsg] = useState<string | null>(null);
   const [roundMeta, setRoundMeta] = useState<{ roundId: string; version: number } | null>(null);
+  const [useGameSync, setUseGameSync] = useState<boolean>(Boolean(session?.gameMode));
+  const [gameRecordVersion, setGameRecordVersion] = useState<number>(0);
+  const prevGameRecordsRef = useRef<Map<number, StudyRecordItem>>(new Map());
+  const wordTagMapRef = useRef<Map<number, number>>(new Map());
 
   const audioRef = useRef<StudyAudioController>(new StudyAudioController());
   const isRoundMode = Boolean(session?.gameMode);
+  const planForBook = selectedPlans.find((p) => p.bookId === launch.bookId);
+  const configuredBatchSize =
+    planForBook && planForBook.countPerRound >= 5 ? Math.min(30, planForBook.countPerRound) : 10;
 
   useEffect(() => {
     const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -127,43 +144,46 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
       setLoading(true);
       setLoadError(null);
       try {
-        const [roadmap, learned, bookMetaV3] = await Promise.all([
+        const [roadmap, learned, gameRecResp, gameRoadmapResp, bookMetaV3] = await Promise.all([
           tauriApi.getRoadmapV2(launch.bookId),
-          tauriApi.getLearnedWords(launch.bookId).catch(() => []),
+          tauriApi.getLearnedWords(launch.bookId).catch(() => [] as UserLearnedWordInfo[]),
+          tauriApi.gameGetStudyRecord(launch.bookId).catch(() => null),
+          tauriApi.gameGetRoadmap(launch.bookId).catch(() => null),
           tauriApi.getWordMetaV3(launch.bookId).catch(() => [] as WordListWordMetaV2[]),
         ]);
 
         const learnedMap = new Map<number, UserLearnedWordInfo>();
         for (const item of learned) learnedMap.set(item.topicId, item);
 
-        let selectedElements = roadmap;
-        if (launch.customTopicIds && launch.customTopicIds.length > 0) {
-          const wanted = new Set(launch.customTopicIds);
-          selectedElements = roadmap.filter((r) => wanted.has(r.topicId));
-          if (selectedElements.length === 0) {
-            selectedElements = launch.customTopicIds.map((topicId) => ({
-              topicId,
-              wordLevelId: launch.bookId,
-              tagId: 0,
-              options: [],
-            }));
-          }
-        } else if (launch.mode === "review") {
-          selectedElements = roadmap.filter((r) => {
-            const rec = learnedMap.get(r.topicId);
-            return rec && rec.score !== -1 && isClassicWordPending(rec.score, rec.spanDays);
-          });
-          if (selectedElements.length === 0) {
-            selectedElements = roadmap;
-          }
-        } else {
-          selectedElements = roadmap.filter((r) => {
-            const rec = learnedMap.get(r.topicId);
-            return !rec || isClassicWordPending(rec.score, rec.spanDays);
-          });
+        const prevGameMap = new Map<number, StudyRecordItem>();
+        for (const rec of gameRecResp?.studyRecords ?? []) {
+          prevGameMap.set(rec.topicId, rec);
+        }
+        prevGameRecordsRef.current = prevGameMap;
+
+        const effectiveRoundMode =
+          isRoundMode ||
+          Boolean(gameRecResp && (gameRecResp.version > 0 || gameRecResp.studyRecords.length > 0));
+        if (alive) {
+          setUseGameSync(effectiveRoundMode);
+          setGameRecordVersion(gameRecResp?.version ?? 0);
         }
 
-        const batch = selectedElements.slice(0, 12);
+        const batch = selectStudyBatch({
+          mode: launch.mode,
+          bookId: launch.bookId,
+          roadmap,
+          gameRoadmapTopicIds: gameRoadmapResp?.topicIds ?? [],
+          gameRecords: gameRecResp?.studyRecords ?? [],
+          classicRecords: learned,
+          customTopicIds: launch.customTopicIds,
+          batchSize: configuredBatchSize,
+        });
+
+        const tagMap = new Map<number, number>();
+        for (const el of batch) tagMap.set(el.topicId, el.tagId || 0);
+        wordTagMapRef.current = tagMap;
+
         if (batch.length === 0) {
           if (alive) {
             setState(createStudySession(launch.mode, []));
@@ -172,23 +192,23 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           return;
         }
 
-        // Start official round on GameApiService when in Round-Based mode
-        if (isRoundMode) {
+        // Start official round on GameApiService when account uses Round-Based mode
+        if (effectiveRoundMode) {
           try {
-            const recResp = await tauriApi.gameGetStudyRecord(launch.bookId);
+            const ver = gameRecResp?.version ?? 0;
             const roundWords = batch.map((b) => ({ topicId: b.topicId, halfDay: 0, halfDayUpdated: 0 }));
             const started = await tauriApi.gameStartRound(
               launch.bookId,
               roundWords,
-              recResp.version,
+              ver,
               launch.mode === "review" ? 2 : 1,
               1
             );
             if (alive) {
-              setRoundMeta({ roundId: started.roundInfo.roundId, version: recResp.version });
+              setRoundMeta({ roundId: started.roundInfo.roundId, version: ver });
             }
           } catch {
-            // Continue cleanly if round start unavailable for custom drill
+            // Settlement will fall back to `gameSubmitStudyRecord` so progress still persists
           }
         }
 
@@ -438,46 +458,68 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     (async () => {
       try {
         const nowSec = Math.floor(Date.now() / 1000);
-        if (isRoundMode && roundMeta) {
-          const items: StudyRecordItem[] = statList.map((s) => ({
-            topicId: s.topicId,
-            stage: s.isKilled ? 4 : s.completed ? 2 : 1,
-            isKilled: s.isKilled,
-            halfTime: 1,
-            nextReviewTime: nowSec + 86400,
-            learnTime: nowSec,
-            lastModifyTime: Date.now(),
-            correctTimes: s.correctTimes,
-            attemptTimes: s.attemptTimes,
-            usageTime: Math.round(s.usageTimeMs / 1000),
-            reviewCount: s.attemptTimes,
-          }));
-          await tauriApi.gameFinishRound({
-            roundId: roundMeta.roundId,
-            localVersion: roundMeta.version,
-            words: items,
-            studyScore: state.totalCorrect * 10,
-            combo: state.combo.maxCombo,
-            correctRate: computeCorrectRatePercent(state),
-            lifeCount: 3,
-            cakeSpellChallenge: launch.mode === "spell",
+        const nowMs = Date.now();
+        if (useGameSync) {
+          const items: StudyRecordItem[] = statList.map((s) => {
+            const prev = prevGameRecordsRef.current.get(s.topicId);
+            return {
+              topicId: s.topicId,
+              stage: s.isKilled ? 4 : Math.max(prev?.stage ?? 0, s.completed ? 2 : 1),
+              isKilled: s.isKilled,
+              halfTime: Math.max(1, prev?.halfTime ?? 1),
+              nextReviewTime: nowSec + 86400,
+              learnTime: prev?.learnTime && prev.learnTime > 0 ? prev.learnTime : nowSec,
+              lastModifyTime: nowMs,
+              correctTimes: (prev?.correctTimes ?? 0) + s.correctTimes,
+              attemptTimes: (prev?.attemptTimes ?? 0) + s.attemptTimes,
+              usageTime: Math.max(1, Math.round(s.usageTimeMs / 1000)),
+              reviewCount: (prev?.reviewCount ?? 0) + 1,
+            };
           });
+
+          let roundSynced = false;
+          if (roundMeta) {
+            try {
+              await tauriApi.gameFinishRound({
+                roundId: roundMeta.roundId,
+                localVersion: roundMeta.version,
+                words: items,
+                studyScore: state.totalCorrect * 10,
+                combo: state.combo.maxCombo,
+                correctRate: computeCorrectRatePercent(state),
+                lifeCount: 3,
+                cakeSpellChallenge: launch.mode === "spell",
+              });
+              roundSynced = true;
+            } catch {
+              // Fall back to direct `submit_study_record` with fresh version below
+            }
+          }
+          if (!roundSynced) {
+            const freshRec = await tauriApi.gameGetStudyRecord(launch.bookId).catch(() => null);
+            const ver = freshRec?.version ?? gameRecordVersion;
+            await tauriApi.gameSubmitStudyRecord(ver, launch.bookId, items);
+          }
         } else {
-          const records: UserLearnedWordInfo[] = statList.map((s) => ({
-            topicId: s.topicId,
-            score: s.score,
-            usedTime: Math.round(s.usageTimeMs / 1000),
-            wrongTimes: s.wrongTimes,
-            doneTimes: s.attemptTimes,
+          const records: UserDoneWordRecord[] = statList.map((s) => ({
+            wordTopicId: s.topicId,
+            currentScore: s.score,
             spanDays: s.isTodayNew ? 0 : 1,
-            updateDays: 0,
-            createdAt: nowSec,
+            usedTime: Math.max(1, Math.round(s.usageTimeMs / 1000)),
+            doneTimes: Math.max(1, s.attemptTimes),
+            wrongTimes: s.wrongTimes,
+            isFirstDoAtToday: s.isTodayNew ? 1 : 0,
+            tagId: wordTagMapRef.current.get(s.topicId) ?? 0,
             spellScore: launch.mode === "spell" ? s.score : 0,
             listeningScore: 0,
             chnScore: 0,
             reviewRound: 1,
           }));
-          await tauriApi.updateDoneData(Date.now(), records, launch.bookId, true);
+          const prevTodayCount = (studyHome?.today.learned ?? 0) + (studyHome?.today.reviewed ?? 0);
+          const dailyTarget = studyHome?.today.learningPlan ?? 0;
+          const isTodayCompleted =
+            dailyTarget > 0 && prevTodayCount + statList.length >= dailyTarget;
+          await tauriApi.updateDoneData(nowSec, records, launch.bookId, isTodayCompleted);
         }
 
         // Follow official WinningStreakImpl flow: once today's studied words reach >= 5,
@@ -501,7 +543,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
         setSyncError(String(e));
       }
     })();
-  }, [state, syncState, isRoundMode, roundMeta, launch.bookId, launch.mode]);
+  }, [state, syncState, useGameSync, gameRecordVersion, roundMeta, launch.bookId, launch.mode]);
 
   const applyAnswerWithSfx = useCallback((isCorrect: boolean, optTopicId: number | null) => {
     setState((prev) => {
