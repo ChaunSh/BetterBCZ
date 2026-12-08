@@ -116,6 +116,152 @@ pub struct AiQuizSubmitAnswerRsp {
     pub judge_reason: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBookInfo {
+    pub book_id: i32,
+    pub book_name: String,
+    pub total_count: i32,
+    pub learned: i32,
+    pub mastered: i32,
+    pub cover: String,
+    pub status: i32,
+    pub remain_day: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameTodayLearnInfo {
+    pub learned: i32,
+    pub reviewed: i32,
+    pub group_plan: i32,
+    pub finish_group: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameStudyHomeInfo {
+    pub book: GameBookInfo,
+    pub learn_info: GameTodayLearnInfo,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamePlanEntry {
+    pub book_id: i32,
+    pub book_name: String,
+    pub count_per_round: i32,
+    pub target_round: i32,
+    pub finish_round: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamePlansHomeBundle {
+    pub active_book_ids: Vec<i32>,
+    pub plans: Vec<GamePlanEntry>,
+}
+
+pub async fn get_home(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+) -> Result<GameStudyHomeInfo, RpcError> {
+    client
+        .call(
+            RPC_PATH,
+            "home",
+            ctx,
+            Some(access_token),
+            true,
+            2,
+            |_| {},
+            |r, _| {
+                let mut out = GameStudyHomeInfo::default();
+                r.read_struct(|r, f| match f.field_id {
+                    1 if f.field_type == CompactType::Struct => r.read_struct(|r, bf| match bf.field_id {
+                        1 if bf.field_type == CompactType::I32 => { out.book.book_id = r.read_i32()?; Ok(()) }
+                        2 if bf.field_type == CompactType::Binary => { out.book.book_name = r.read_string()?; Ok(()) }
+                        3 if bf.field_type == CompactType::I32 => { out.book.total_count = r.read_i32()?; Ok(()) }
+                        4 if bf.field_type == CompactType::I32 => { out.book.learned = r.read_i32()?; Ok(()) }
+                        5 if bf.field_type == CompactType::I32 => { out.book.mastered = r.read_i32()?; Ok(()) }
+                        6 if bf.field_type == CompactType::Binary => { out.book.cover = r.read_string()?; Ok(()) }
+                        7 if bf.field_type == CompactType::I32 => { out.book.status = r.read_i32()?; Ok(()) }
+                        8 if bf.field_type == CompactType::I32 => { out.book.remain_day = r.read_i32()?; Ok(()) }
+                        _ => r.skip(bf.field_type),
+                    }),
+                    2 if f.field_type == CompactType::Struct => r.read_struct(|r, lf| match lf.field_id {
+                        1 if lf.field_type == CompactType::I32 => { out.learn_info.learned = r.read_i32()?; Ok(()) }
+                        2 if lf.field_type == CompactType::I32 => { out.learn_info.reviewed = r.read_i32()?; Ok(()) }
+                        7 if lf.field_type == CompactType::I32 => { out.learn_info.group_plan = r.read_i32()?; Ok(()) }
+                        8 if lf.field_type == CompactType::I32 => { out.learn_info.finish_group = r.read_i32()?; Ok(()) }
+                        _ => r.skip(lf.field_type),
+                    }),
+                    _ => r.skip(f.field_type),
+                })?;
+                Ok(out)
+            },
+        )
+        .await
+}
+
+pub async fn get_home_v2(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+) -> Result<GamePlansHomeBundle, RpcError> {
+    client
+        .call(
+            RPC_PATH,
+            "home_v2",
+            ctx,
+            Some(access_token),
+            true,
+            2,
+            |_| {},
+            |r, _| {
+                let mut out = GamePlansHomeBundle::default();
+                r.read_struct(|r, f| match f.field_id {
+                    3 if f.field_type == CompactType::Struct => r.read_struct(|r, af| match af.field_id {
+                        1 if af.field_type == CompactType::List => {
+                            let (_, len) = r.read_list_begin()?;
+                            for _ in 0..len {
+                                out.active_book_ids.push(r.read_i32()?);
+                            }
+                            Ok(())
+                        }
+                        _ => r.skip(af.field_type),
+                    }),
+                    4 if f.field_type == CompactType::List => {
+                        let (_, len) = r.read_list_begin()?;
+                        for _ in 0..len {
+                            let mut entry = GamePlanEntry::default();
+                            r.read_struct(|r, pf| match pf.field_id {
+                                1 if pf.field_type == CompactType::Struct => r.read_struct(|r, bf| match bf.field_id {
+                                    1 if bf.field_type == CompactType::I32 => { entry.book_id = r.read_i32()?; Ok(()) }
+                                    2 if bf.field_type == CompactType::Binary => { entry.book_name = r.read_string()?; Ok(()) }
+                                    4 if bf.field_type == CompactType::I32 => { entry.count_per_round = r.read_i32()?; Ok(()) }
+                                    _ => r.skip(bf.field_type),
+                                }),
+                                2 if pf.field_type == CompactType::Struct => r.read_struct(|r, pr| match pr.field_id {
+                                    1 if pr.field_type == CompactType::I32 => { entry.target_round = r.read_i32()?; Ok(()) }
+                                    2 if pr.field_type == CompactType::I32 => { entry.finish_round = r.read_i32()?; Ok(()) }
+                                    _ => r.skip(pr.field_type),
+                                }),
+                                _ => r.skip(pf.field_type),
+                            })?;
+                            out.plans.push(entry);
+                        }
+                        Ok(())
+                    }
+                    _ => r.skip(f.field_type),
+                })?;
+                Ok(out)
+            },
+        )
+        .await
+}
+
 pub async fn get_roadmap(
     client: &ThriftHttpClient,
     ctx: &ClientContext,

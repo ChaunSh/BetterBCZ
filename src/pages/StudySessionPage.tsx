@@ -6,9 +6,11 @@ import {
   HelpCircle,
   Scissors,
   Volume2,
+  VolumeX,
   X,
   BookOpen,
   CalendarCheck,
+  LayoutGrid,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useAppStore, type ActiveStudyLaunch } from "../stores/appStore";
@@ -16,6 +18,7 @@ import {
   tauriApi,
   type StudyRecordItem,
   type UserLearnedWordInfo,
+  type WordListWordMetaV2,
 } from "../services/tauriApi";
 import {
   advanceToNextWord,
@@ -32,15 +35,41 @@ import {
 } from "../core/study/sessionMachine";
 import { buildSpellPrompt, evaluateSpelling } from "../core/study/spellEngine";
 import {
+  normalizeMediaUrl,
   selectWordAudioUrl,
   StudyAudioController,
   type AccentPreference,
 } from "../core/audio/studyAudioController";
+import { studySfx } from "../core/audio/studySfx";
+import {
+  loadQuizLayoutPreference,
+  resolveQuizLayout,
+  saveQuizLayoutPreference,
+  type QuizLayoutPreference,
+} from "../core/study/quizLayout";
 import { isEditableTarget, resolveActionForEvent } from "../input/inputMap";
 import { WordDetailPanel } from "../components/WordDetailPanel";
 
 interface StudySessionPageProps {
   launch: ActiveStudyLaunch;
+}
+
+/** Highlights target word or phrase inside the English example sentence cleanly without HTML injection. */
+function renderHighlightedSentence(sentence: string, targetWord: string): React.ReactNode {
+  const cleanWord = targetWord.trim();
+  if (!cleanWord) return sentence;
+  const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(${escaped}\\w*)`, "gi");
+  const parts = sentence.split(re);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <span key={idx} className="quiz-highlight-word">
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
 }
 
 export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) => {
@@ -51,6 +80,12 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accent, setAccent] = useState<AccentPreference>("us");
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [layoutPref, setLayoutPref] = useState<QuizLayoutPreference>(() => loadQuizLayoutPreference());
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1200,
+    h: typeof window !== "undefined" ? window.innerHeight : 800,
+  }));
   const [spellInput, setSpellInput] = useState("");
   const [showKillConfirm, setShowKillConfirm] = useState(false);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done" | "error">("idle");
@@ -61,15 +96,41 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
   const audioRef = useRef<StudyAudioController>(new StudyAudioController());
   const isRoundMode = Boolean(session?.gameMode);
 
-  // Prepare real study queue from Baicizhan official RPCs
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    studySfx.setEnabled(sfxEnabled);
+  }, [sfxEnabled]);
+
+  const effectiveLayout = useMemo(
+    () => resolveQuizLayout(layoutPref, viewport.w, viewport.h),
+    [layoutPref, viewport.w, viewport.h]
+  );
+
+  const cycleLayoutPref = () => {
+    const order: QuizLayoutPreference[] = ["auto", "grid-2x2", "right-rows", "bottom-rows"];
+    const next = order[(order.indexOf(layoutPref) + 1) % order.length];
+    setLayoutPref(next);
+    saveQuizLayoutPreference(next);
+  };
+
+  // Prepare real study queue from Baicizhan official RPCs (WordListWordMetaV3/V2 + TopicResourceV2 + ZPK)
   useEffect(() => {
     let alive = true;
     (async () => {
       setLoading(true);
       setLoadError(null);
       try {
-        const roadmap = await tauriApi.getRoadmapV2(launch.bookId);
-        const learned = await tauriApi.getLearnedWords(launch.bookId).catch(() => []);
+        const [roadmap, learned, bookMetaV3] = await Promise.all([
+          tauriApi.getRoadmapV2(launch.bookId),
+          tauriApi.getLearnedWords(launch.bookId).catch(() => []),
+          tauriApi.getWordMetaV3(launch.bookId).catch(() => [] as WordListWordMetaV2[]),
+        ]);
+
         const learnedMap = new Map<number, UserLearnedWordInfo>();
         for (const item of learned) learnedMap.set(item.topicId, item);
 
@@ -90,6 +151,9 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
             const rec = learnedMap.get(r.topicId);
             return rec && rec.score !== -1 && isClassicWordPending(rec.score, rec.spanDays);
           });
+          if (selectedElements.length === 0) {
+            selectedElements = roadmap;
+          }
         } else {
           selectedElements = roadmap.filter((r) => {
             const rec = learnedMap.get(r.topicId);
@@ -106,7 +170,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           return;
         }
 
-        // If account is in modern Round-Based mode, start official round on GameApiService
+        // Start official round on GameApiService when in Round-Based mode
         if (isRoundMode) {
           try {
             const recResp = await tauriApi.gameGetStudyRecord(launch.bookId);
@@ -122,78 +186,164 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               setRoundMeta({ roundId: started.roundInfo.roundId, version: recResp.version });
             }
           } catch {
-            // Fall back cleanly if round start unavailable for custom drill
+            // Continue cleanly if round start unavailable for custom drill
           }
         }
 
-        // Collect all topic IDs (targets + distractor options) to fetch real media & meanings
+        // Build complete meta lookup across ALL target & distractor IDs so NO option EVER falls back to "选项 #数字"!
+        const metaByTopic = new Map<number, WordListWordMetaV2>();
+        for (const m of bookMetaV3) {
+          metaByTopic.set(m.topicKey.topicId, m);
+        }
+
+        const roadmapByTopic = new Map(roadmap.map((r) => [r.topicId, r]));
         const allIds = new Set<number>();
         for (const el of batch) {
           allIds.add(el.topicId);
           for (const optId of el.options.slice(0, 3)) allIds.add(optId);
         }
-        const mediaList = await tauriApi.getMediaBatch(Array.from(allIds));
+
+        // Fetch any topic IDs not yet in bookMetaV3 via get_word_list_word_meta_v2
+        const missingKeys = Array.from(allIds)
+          .filter((id) => !metaByTopic.has(id))
+          .map((id) => {
+            const rm = roadmapByTopic.get(id);
+            return {
+              topicId: id,
+              wordLevelId: rm?.wordLevelId || launch.bookId,
+              tagId: rm?.tagId || 0,
+            };
+          });
+
+        const [fetchedMetaV2, mediaList] = await Promise.all([
+          missingKeys.length > 0
+            ? tauriApi.getWordMetaV2(missingKeys).catch(() => [] as WordListWordMetaV2[])
+            : Promise.resolve([] as WordListWordMetaV2[]),
+          tauriApi.getMediaBatch(Array.from(allIds)).catch(() => []),
+        ]);
+
+        for (const m of fetchedMetaV2) {
+          metaByTopic.set(m.topicKey.topicId, m);
+        }
         const mediaById = new Map(mediaList.map((m) => [m.topicId, m]));
 
-        // Fetch ZPK infos for the active batch and unpack first cards on demand
-        const zpkInfos = await tauriApi
-          .getZpkInfos(
-            batch.map((b) => ({
-              topicId: b.topicId,
-              wordLevelId: b.wordLevelId || launch.bookId,
-              tagId: b.tagId || 0,
-            }))
-          )
-          .catch(() => []);
-        const zpkByTopic = new Map(zpkInfos.map((z) => [z.topicKey.topicId, z]));
+        // Pool of all valid words with Chinese meanings for guaranteed clean distractors
+        const validMeaningPool: Array<{ topicId: number; meanCn: string; word: string }> = [];
+        for (const [tid, m] of metaByTopic.entries()) {
+          if (m.meanCn && m.meanCn.trim()) {
+            validMeaningPool.push({ topicId: tid, meanCn: m.meanCn.trim(), word: m.word });
+          }
+        }
+        for (const m of mediaList) {
+          if (m.wordMeanCn && m.wordMeanCn.trim() && !metaByTopic.has(m.topicId)) {
+            validMeaningPool.push({ topicId: m.topicId, meanCn: m.wordMeanCn.trim(), word: m.word });
+          }
+        }
 
+        // Fetch rich TopicResourceV2 (WordDictV2 + ZpkInfo + WordMedia) for the 12 target cards in parallel
         const cards: StudyWordCard[] = await Promise.all(
           batch.map(async (el, idx) => {
-            const media = mediaById.get(el.topicId);
+            const key = {
+              topicId: el.topicId,
+              wordLevelId: el.wordLevelId || launch.bookId,
+              tagId: el.tagId || 0,
+            };
+            const topicRes = await tauriApi.getTopicV2(key, 1).catch(() => null);
+            const meta = metaByTopic.get(el.topicId);
+            const media = topicRes?.media ?? mediaById.get(el.topicId);
+            const dict = topicRes?.dict;
+            const basic = dict?.wordBasicInfo;
+            const firstSentence = dict?.sentences?.[0];
+
             let parsedMeta: Record<string, unknown> = {};
             let unpackedUris: Record<string, string> = {};
-
-            const zpk = zpkByTopic.get(el.topicId);
-            if (zpk?.zpkUri) {
+            if (topicRes?.zpkInfo?.zpkUri) {
               try {
-                const unpacked = await tauriApi.fetchZpk(el.topicId, zpk.zpkUri);
+                const unpacked = await tauriApi.fetchZpk(el.topicId, topicRes.zpkInfo.zpkUri);
                 unpackedUris = unpacked.dataUris;
                 if (unpacked.metaJson) {
                   parsedMeta = JSON.parse(unpacked.metaJson) as Record<string, unknown>;
                 }
               } catch {
-                // Keep WordMedia fields when ZPK is unavailable
+                // WordDictV2 + WordMeta still provide complete phonetics, meanings & sentences
               }
             }
 
             const findUri = (suffix: string) =>
               Object.entries(unpackedUris).find(([k]) => k.toLowerCase().endsWith(suffix))?.[1];
 
-            const wordText = String(parsedMeta.word ?? media?.word ?? `Word #${el.topicId}`);
-            const meanCn = String(parsedMeta.mean_cn ?? media?.wordMeanCn ?? "");
-            const distractorIds = el.options.filter((id) => id !== el.topicId).slice(0, 3);
-            while (distractorIds.length < 3 && mediaList.length > distractorIds.length + 1) {
-              const cand = mediaList[(idx + distractorIds.length + 1) % mediaList.length];
-              if (cand.topicId !== el.topicId && !distractorIds.includes(cand.topicId)) {
-                distractorIds.push(cand.topicId);
-              } else {
-                break;
+            const dictMeanCn = dict?.chnMeans
+              ?.map((m) => (m.meanType ? `${m.meanType} ${m.mean}` : m.mean))
+              .filter(Boolean)
+              .join("；");
+            const dictMeanEn = dict?.enMeans
+              ?.map((m) => (m.meanType ? `${m.meanType} ${m.mean}` : m.mean))
+              .filter(Boolean)
+              .join("; ");
+
+            const wordText =
+              basic?.word ||
+              meta?.word ||
+              (typeof parsedMeta.word === "string" ? parsedMeta.word : "") ||
+              media?.word ||
+              `Word #${el.topicId}`;
+
+            const meanCn =
+              dictMeanCn ||
+              meta?.meanCn ||
+              (typeof parsedMeta.mean_cn === "string" ? parsedMeta.mean_cn : "") ||
+              media?.wordMeanCn ||
+              wordText;
+
+            // Build 3 clean distractors guaranteed to have real Chinese meanings (ZERO "选项 #数字")
+            const usedMeans = new Set<string>([meanCn.trim()]);
+            const usedIds = new Set<number>([el.topicId]);
+            const distractors: QuizOption[] = [];
+
+            for (const oid of el.options) {
+              if (distractors.length >= 3) break;
+              if (usedIds.has(oid)) continue;
+              const om = metaByTopic.get(oid);
+              const omed = mediaById.get(oid);
+              const label = (om?.meanCn || omed?.wordMeanCn || "").trim();
+              if (label && !usedMeans.has(label)) {
+                usedIds.add(oid);
+                usedMeans.add(label);
+                distractors.push({ topicId: oid, label, isCorrect: false });
+              }
+            }
+
+            // Fill remaining distractor slots from real words in the book's WordListWordMeta pool
+            if (distractors.length < 3 && validMeaningPool.length > 0) {
+              const startOffset = (el.topicId * 7 + idx * 13) % validMeaningPool.length;
+              for (let k = 0; k < validMeaningPool.length && distractors.length < 3; k++) {
+                const cand = validMeaningPool[(startOffset + k) % validMeaningPool.length];
+                if (!usedIds.has(cand.topicId) && !usedMeans.has(cand.meanCn)) {
+                  usedIds.add(cand.topicId);
+                  usedMeans.add(cand.meanCn);
+                  distractors.push({ topicId: cand.topicId, label: cand.meanCn, isCorrect: false });
+                }
               }
             }
 
             const rawOptions: QuizOption[] = [
-              { topicId: el.topicId, label: meanCn || wordText, isCorrect: true },
-              ...distractorIds.map((oid) => {
-                const dm = mediaById.get(oid);
-                return {
-                  topicId: oid,
-                  label: dm?.wordMeanCn || dm?.word || `选项 #${oid}`,
-                  isCorrect: false,
-                };
-              }),
+              { topicId: el.topicId, label: meanCn, isCorrect: true },
+              ...distractors,
             ];
-            // Deterministic shuffle per topicId
-            rawOptions.sort((a, b) => ((a.topicId * 31 + el.topicId) % 97) - ((b.topicId * 31 + el.topicId) % 97));
+            rawOptions.sort(
+              (a, b) =>
+                ((a.topicId * 31 + el.topicId) % 97) - ((b.topicId * 31 + el.topicId) % 97)
+            );
+
+            const sentenceText =
+              firstSentence?.sentence ||
+              (typeof parsedMeta.sentence === "string" ? parsedMeta.sentence : "") ||
+              media?.wordSentence ||
+              undefined;
+            const sentenceTransText =
+              firstSentence?.sentenceTrans ||
+              (typeof parsedMeta.sentence_trans === "string" ? parsedMeta.sentence_trans : "") ||
+              undefined;
 
             const prev = learnedMap.get(el.topicId);
             return {
@@ -201,16 +351,31 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
               wordLevelId: el.wordLevelId || launch.bookId,
               tagId: el.tagId || 0,
               word: wordText,
-              accentUs: typeof parsedMeta.accent === "string" ? parsedMeta.accent : undefined,
+              accentUs:
+                basic?.accentUsa ||
+                (typeof parsedMeta.accent === "string" ? parsedMeta.accent : undefined),
+              accentUk: basic?.accentUk || undefined,
               meanCn,
-              meanEn: typeof parsedMeta.mean_en === "string" ? parsedMeta.mean_en : undefined,
-              sentence: String(parsedMeta.sentence ?? media?.wordSentence ?? "") || undefined,
-              sentenceTrans:
-                typeof parsedMeta.sentence_trans === "string" ? parsedMeta.sentence_trans : undefined,
-              wordAudioUs: media?.m4aAudioPath || findUri(".mp3") || findUri(".m4a"),
-              wordAudioUk: media?.amrAudioPath,
-              sentenceAudio: findUri("sentence.mp3") || findUri("s.mp3"),
-              imageUri: findUri(".jpg") || findUri(".png") || findUri(".webp"),
+              meanEn:
+                dictMeanEn ||
+                (typeof parsedMeta.mean_en === "string" ? parsedMeta.mean_en : undefined),
+              sentence: sentenceText,
+              sentenceTrans: sentenceTransText,
+              wordAudioUs:
+                basic?.accentUsaAudioUri ||
+                meta?.accentUsaAudioUri ||
+                media?.m4aAudioPath ||
+                findUri(".mp3") ||
+                findUri(".m4a"),
+              wordAudioUk: basic?.accentUkAudioUri || media?.amrAudioPath,
+              sentenceAudio:
+                firstSentence?.audioUri || findUri("sentence.mp3") || findUri("s.mp3"),
+              imageUri:
+                normalizeMediaUrl(firstSentence?.imgUri) ||
+                findUri(".jpg") ||
+                findUri(".png") ||
+                findUri(".webp") ||
+                undefined,
               options: rawOptions,
               isTodayNew: !prev || prev.spanDays === 0,
               initialScore: prev?.score ?? -1024,
@@ -258,12 +423,13 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     }
   }, [state?.stage, state?.currentIndex, activeWord?.topicId]);
 
-  // Submit study records to official Baicizhan server upon reaching settlement
+  // Play settlement fanfare & submit study records to official Baicizhan server
   useEffect(() => {
     if (!state || state.stage !== "settlement" || syncState !== "idle") return;
     const statList = Object.values(state.stats);
     if (statList.length === 0) return;
 
+    studySfx.playSettlement();
     setSyncState("syncing");
     setSyncError(null);
 
@@ -319,18 +485,35 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
     })();
   }, [state, syncState, isRoundMode, roundMeta, launch.bookId, launch.mode]);
 
+  const applyAnswerWithSfx = useCallback((isCorrect: boolean, optTopicId: number | null) => {
+    setState((prev) => {
+      if (!prev) return prev;
+      const next = submitAnswer(prev, isCorrect, optTopicId);
+      if (isCorrect) {
+        if (next.combo.justReachedMilestone) {
+          studySfx.playComboMilestone(next.combo.current);
+        } else {
+          studySfx.playCorrect(next.combo.current);
+        }
+      } else {
+        studySfx.playWrong();
+      }
+      return next;
+    });
+  }, []);
+
   const handleSelectOption = useCallback(
     (opt: QuizOption) => {
-      setState((prev) => (prev ? submitAnswer(prev, opt.isCorrect, opt.topicId) : prev));
+      applyAnswerWithSfx(opt.isCorrect, opt.topicId);
     },
-    []
+    [applyAnswerWithSfx]
   );
 
   const handleSubmitSpell = useCallback(() => {
     if (!activeWord || !state || state.stage !== "quiz") return;
     const res = evaluateSpelling(activeWord.word, spellInput);
-    setState((prev) => (prev ? submitAnswer(prev, res.correct, activeWord.topicId) : prev));
-  }, [activeWord, state, spellInput]);
+    applyAnswerWithSfx(res.correct, activeWord.topicId);
+  }, [activeWord, state, spellInput, applyAnswerWithSfx]);
 
   const handleAdvance = useCallback(() => {
     setState((prev) => (prev ? advanceToNextWord(prev) : prev));
@@ -338,6 +521,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
 
   const handleConfirmKill = useCallback(() => {
     setShowKillConfirm(false);
+    studySfx.playKill();
     setState((prev) => (prev ? killCurrentWord(prev) : prev));
   }, []);
 
@@ -362,7 +546,6 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
       const action = resolveActionForEvent(shortcuts, ev);
       if (!action) return;
 
-      // Allow typing normally inside spelling input except Enter / Escape
       if (isEditableTarget(ev.target) && action !== "CONFIRM" && action !== "CANCEL") {
         return;
       }
@@ -454,6 +637,15 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
 
   const spellPrompt = activeWord ? buildSpellPrompt(activeWord.word, "fill_blank") : null;
 
+  const layoutLabel =
+    layoutPref === "auto"
+      ? t.study.layoutAuto
+      : layoutPref === "grid-2x2"
+        ? t.study.layoutGrid
+        : layoutPref === "right-rows"
+          ? t.study.layoutRightRows
+          : t.study.layoutBottomRows;
+
   return (
     <div className="study-immersive">
       <header className="study-topbar">
@@ -466,7 +658,7 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
           <X size={16} /> {t.study.exitSession}
         </button>
 
-        <div style={{ flex: 1 }}>
+        <div style={{ flex: 1, minWidth: 140 }}>
           <div className="flex-between" style={{ fontSize: 12, marginBottom: 4 }}>
             <strong>
               {launch.titleOverride ??
@@ -490,6 +682,28 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
             <Flame size={14} /> {fmt(t.study.comboLabel, { count: state.combo.current })}
           </span>
         )}
+
+        {launch.mode !== "spell" && (
+          <button
+            type="button"
+            className="m3-chip"
+            style={{ cursor: "pointer" }}
+            onClick={cycleLayoutPref}
+            title="切换选项排列模式（自动 / 四宫格 / 右侧四行 / 底部四行）"
+          >
+            <LayoutGrid size={13} /> {layoutLabel}
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="m3-chip"
+          style={{ cursor: "pointer" }}
+          onClick={() => setSfxEnabled((v) => !v)}
+        >
+          {sfxEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+          {sfxEnabled ? t.study.sfxOn : t.study.sfxOff}
+        </button>
 
         <button
           type="button"
@@ -515,14 +729,38 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
             </div>
           )}
 
-          {/* QUIZ STAGE */}
+          {/* QUIZ STAGE — 3 Responsive Option Layouts + Official Example Sentence Display */}
           {!loading && state && state.stage === "quiz" && activeWord && (
-            <>
-              <div className="m3-card-elevated" style={{ textAlign: "center", padding: "30px 24px" }}>
+            <div
+              className={
+                launch.mode === "spell"
+                  ? "study-quiz-layout--grid-2x2"
+                  : `study-quiz-layout--${effectiveLayout}`
+              }
+            >
+              <div
+                className="m3-card-elevated"
+                style={{
+                  textAlign: "center",
+                  padding: "26px 22px",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                }}
+              >
                 {launch.mode !== "spell" ? (
-                  <div style={{ fontSize: 40, fontWeight: 800, letterSpacing: "-0.02em" }}>
-                    {activeWord.word}
-                  </div>
+                  <>
+                    <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: "-0.02em" }}>
+                      {activeWord.word}
+                    </div>
+                    {(activeWord.accentUs || activeWord.accentUk) && (
+                      <div style={{ fontSize: 14, color: "var(--md-on-surface-variant)", marginTop: 4 }}>
+                        {accent === "uk"
+                          ? activeWord.accentUk || activeWord.accentUs
+                          : activeWord.accentUs || activeWord.accentUk}
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <div>
                     <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>
@@ -541,19 +779,52 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   </div>
                 )}
 
+                {/* Official Question Example Sentence (shown directly on card when present) */}
+                {activeWord.sentence && (
+                  <div className="quiz-sentence-box">
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 15, lineHeight: 1.55 }}>
+                        {launch.mode === "spell"
+                          ? activeWord.sentence.replace(
+                              new RegExp(activeWord.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
+                              "_____"
+                            )
+                          : renderHighlightedSentence(activeWord.sentence, activeWord.word)}
+                      </div>
+                      {state.hintLevel >= 1 && activeWord.sentenceTrans && (
+                        <div style={{ fontSize: 13, color: "var(--md-on-surface-variant)", marginTop: 6 }}>
+                          {activeWord.sentenceTrans}
+                        </div>
+                      )}
+                    </div>
+                    {activeWord.sentenceAudio && (
+                      <button
+                        type="button"
+                        className="m3-btn m3-btn-tonal"
+                        style={{ padding: "7px 10px", flexShrink: 0 }}
+                        onClick={playSentenceAudio}
+                        title={t.study.audioSentence}
+                      >
+                        <Volume2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {state.hintLevel >= 2 && activeWord.meanEn && (
+                  <div className="m3-banner m3-banner-info" style={{ marginTop: 12, textAlign: "left" }}>
+                    {activeWord.meanEn}
+                  </div>
+                )}
+
                 <div
                   className="flex-row"
-                  style={{ justifyContent: "center", marginTop: 14, flexWrap: "wrap" }}
+                  style={{ justifyContent: "center", marginTop: 16, flexWrap: "wrap" }}
                 >
                   <button type="button" className="m3-btn m3-btn-tonal" onClick={playWordAudio}>
                     <Volume2 size={16} /> {t.study.audioWord}
                     {shortcuts.REPLAY_AUDIO && <span className="kbd-badge">{shortcuts.REPLAY_AUDIO}</span>}
                   </button>
-                  {activeWord.sentenceAudio && (
-                    <button type="button" className="m3-btn m3-btn-outlined" onClick={playSentenceAudio}>
-                      <Volume2 size={16} /> {t.study.audioSentence}
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="m3-btn m3-btn-outlined"
@@ -571,20 +842,6 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                     {shortcuts.KILL_WORD && <span className="kbd-badge">{shortcuts.KILL_WORD}</span>}
                   </button>
                 </div>
-
-                {state.hintLevel >= 1 && activeWord.sentence && (
-                  <div
-                    className="m3-banner m3-banner-info"
-                    style={{ marginTop: 16, textAlign: "left" }}
-                  >
-                    <div>
-                      <div>{activeWord.sentence}</div>
-                      {state.hintLevel >= 2 && activeWord.sentenceTrans && (
-                        <div style={{ marginTop: 4, opacity: 0.85 }}>{activeWord.sentenceTrans}</div>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {launch.mode === "spell" ? (
@@ -607,7 +864,11 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   </button>
                 </div>
               ) : (
-                <div className="quiz-options-grid">
+                <div
+                  className={
+                    effectiveLayout === "grid-2x2" ? "quiz-options-grid" : "quiz-options-rows"
+                  }
+                >
                   {activeWord.options.map((opt, idx) => {
                     const kbdKey = shortcuts[`SELECT_${idx + 1}` as keyof typeof shortcuts];
                     return (
@@ -617,21 +878,21 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                         className="quiz-option-card"
                         onClick={() => handleSelectOption(opt)}
                       >
-                        <div className="flex-between">
-                          <span className="kbd-badge">{kbdKey || idx + 1}</span>
-                        </div>
-                        <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.4 }}>{opt.label}</div>
+                        <span className="kbd-badge" style={{ flexShrink: 0 }}>
+                          {kbdKey || idx + 1}
+                        </span>
+                        <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.4 }}>{opt.label}</div>
                       </button>
                     );
                   })}
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {/* WIKI / IN-SESSION DETAIL STAGE */}
           {!loading && state && state.stage === "wiki" && activeWord && (
-            <>
+            <div style={{ maxWidth: 820, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
               <div
                 className={`m3-banner ${
                   state.lastAnswerCorrect ? "m3-banner-success" : "m3-banner-error"
@@ -660,12 +921,15 @@ export const StudySessionPage: React.FC<StudySessionPageProps> = ({ launch }) =>
                   {shortcuts.NEXT && <span className="kbd-badge">{shortcuts.NEXT}</span>}
                 </button>
               </div>
-            </>
+            </div>
           )}
 
           {/* SETTLEMENT STAGE */}
           {!loading && state && state.stage === "settlement" && state.queue.length > 0 && (
-            <div className="m3-card-elevated" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <div
+              className="m3-card-elevated"
+              style={{ maxWidth: 820, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}
+            >
               <div className="flex-row">
                 <CheckCircle2 size={28} style={{ color: "var(--md-success)" }} />
                 <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{t.study.settlementTitle}</h2>

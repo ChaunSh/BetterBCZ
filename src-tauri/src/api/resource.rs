@@ -58,8 +58,62 @@ pub struct WordMedia {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WordBasicInfo {
+    pub topic_id: i32,
+    pub word: String,
+    pub accent_usa: String,
+    pub accent_uk: String,
+    pub accent_usa_audio_uri: String,
+    pub accent_uk_audio_uri: String,
+    pub deformation_img_uri: String,
+    pub etyma: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeanInfo {
+    pub id: i64,
+    pub topic_id: i32,
+    pub mean_type: String,
+    pub mean: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentenceInfo {
+    pub id: i64,
+    pub topic_id: i32,
+    pub chn_mean_id: i64,
+    pub sentence: String,
+    pub sentence_trans: String,
+    pub highlight_phrase: String,
+    pub img_uri: String,
+    pub audio_uri: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordDictV2 {
+    pub word_basic_info: Option<WordBasicInfo>,
+    pub chn_means: Vec<MeanInfo>,
+    pub en_means: Vec<MeanInfo>,
+    pub sentences: Vec<SentenceInfo>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListWordMetaV2 {
+    pub topic_key: TopicKey,
+    pub word: String,
+    pub mean_cn: String,
+    pub accent_usa_audio_uri: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TopicResourceV2 {
     pub zpk_info: Option<ZpkInfo>,
+    pub dict: Option<WordDictV2>,
     pub media: Option<WordMedia>,
     pub raw_v3_json: Option<String>,
 }
@@ -231,6 +285,10 @@ pub async fn get_topic_resource_v2(
                         res.zpk_info = Some(read_zpk_info(r)?);
                         Ok(())
                     }
+                    2 if f.field_type == CompactType::Struct => {
+                        res.dict = Some(read_word_dict_v2(r)?);
+                        Ok(())
+                    }
                     4 if f.field_type == CompactType::Struct => {
                         res.media = Some(read_word_media(r)?);
                         Ok(())
@@ -269,6 +327,66 @@ pub async fn get_zpk_infos(
                 let mut out = Vec::with_capacity(len);
                 for _ in 0..len {
                     out.push(read_zpk_info(r)?);
+                }
+                Ok(out)
+            },
+        )
+        .await
+}
+
+pub async fn get_word_list_word_meta_v2(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+    keys: &[TopicKey],
+) -> Result<Vec<WordListWordMetaV2>, RpcError> {
+    client
+        .call(
+            RESOURCE_RPC_PATH,
+            "get_word_list_word_meta_v2",
+            ctx,
+            Some(access_token),
+            true,
+            2,
+            |w| {
+                w.write_list_field(1, CompactType::Struct, keys, |w, k| {
+                    w.write_struct_begin();
+                    write_topic_key(w, k);
+                    w.write_struct_end();
+                });
+            },
+            |r, _| {
+                let (_, len) = r.read_list_begin()?;
+                let mut out = Vec::with_capacity(len);
+                for _ in 0..len {
+                    out.push(read_word_list_meta_v2(r)?);
+                }
+                Ok(out)
+            },
+        )
+        .await
+}
+
+pub async fn get_word_list_word_meta_v3(
+    client: &ThriftHttpClient,
+    ctx: &ClientContext,
+    access_token: &str,
+    book_id: i32,
+) -> Result<Vec<WordListWordMetaV2>, RpcError> {
+    client
+        .call(
+            RESOURCE_RPC_PATH,
+            "get_word_list_word_meta_v3",
+            ctx,
+            Some(access_token),
+            true,
+            2,
+            |w| w.write_i32_field(1, book_id),
+            |r, _| {
+                let (_, len) = r.read_list_begin()?;
+                let mut out = Vec::with_capacity(len);
+                for _ in 0..len {
+                    out.push(read_word_list_meta_v2(r)?);
                 }
                 Ok(out)
             },
@@ -856,6 +974,85 @@ fn read_zpk_info(r: &mut CompactReader<'_>) -> Result<ZpkInfo, CompactError> {
         _ => r.skip(f.field_type),
     })?;
     Ok(z)
+}
+
+fn read_word_list_meta_v2(r: &mut CompactReader<'_>) -> Result<WordListWordMetaV2, CompactError> {
+    let mut m = WordListWordMetaV2::default();
+    r.read_struct(|r, f| match f.field_id {
+        1 if f.field_type == CompactType::Struct => { m.topic_key = read_topic_key(r)?; Ok(()) }
+        2 if f.field_type == CompactType::Binary => { m.word = r.read_string()?; Ok(()) }
+        3 if f.field_type == CompactType::Binary => { m.mean_cn = r.read_string()?; Ok(()) }
+        4 if f.field_type == CompactType::Binary => { m.accent_usa_audio_uri = r.read_string()?; Ok(()) }
+        _ => r.skip(f.field_type),
+    })?;
+    Ok(m)
+}
+
+fn read_mean_info(r: &mut CompactReader<'_>) -> Result<MeanInfo, CompactError> {
+    let mut m = MeanInfo::default();
+    r.read_struct(|r, f| match f.field_id {
+        1 if f.field_type == CompactType::I64 => { m.id = r.read_i64()?; Ok(()) }
+        2 if f.field_type == CompactType::I32 => { m.topic_id = r.read_i32()?; Ok(()) }
+        3 if f.field_type == CompactType::Binary => { m.mean_type = r.read_string()?; Ok(()) }
+        4 if f.field_type == CompactType::Binary => { m.mean = r.read_string()?; Ok(()) }
+        _ => r.skip(f.field_type),
+    })?;
+    Ok(m)
+}
+
+fn read_sentence_info(r: &mut CompactReader<'_>) -> Result<SentenceInfo, CompactError> {
+    let mut s = SentenceInfo::default();
+    r.read_struct(|r, f| match f.field_id {
+        1 if f.field_type == CompactType::I64 => { s.id = r.read_i64()?; Ok(()) }
+        2 if f.field_type == CompactType::I32 => { s.topic_id = r.read_i32()?; Ok(()) }
+        3 if f.field_type == CompactType::I64 => { s.chn_mean_id = r.read_i64()?; Ok(()) }
+        4 if f.field_type == CompactType::Binary => { s.sentence = r.read_string()?; Ok(()) }
+        5 if f.field_type == CompactType::Binary => { s.sentence_trans = r.read_string()?; Ok(()) }
+        6 if f.field_type == CompactType::Binary => { s.highlight_phrase = r.read_string()?; Ok(()) }
+        7 if f.field_type == CompactType::Binary => { s.img_uri = r.read_string()?; Ok(()) }
+        8 if f.field_type == CompactType::Binary => { s.audio_uri = r.read_string()?; Ok(()) }
+        _ => r.skip(f.field_type),
+    })?;
+    Ok(s)
+}
+
+fn read_word_dict_v2(r: &mut CompactReader<'_>) -> Result<WordDictV2, CompactError> {
+    let mut d = WordDictV2::default();
+    r.read_struct(|r, f| match f.field_id {
+        1 if f.field_type == CompactType::Struct => {
+            let mut b = WordBasicInfo::default();
+            r.read_struct(|r, bf| match bf.field_id {
+                1 if bf.field_type == CompactType::I32 => { b.topic_id = r.read_i32()?; Ok(()) }
+                2 if bf.field_type == CompactType::Binary => { b.word = r.read_string()?; Ok(()) }
+                3 if bf.field_type == CompactType::Binary => { b.accent_usa = r.read_string()?; Ok(()) }
+                4 if bf.field_type == CompactType::Binary => { b.accent_uk = r.read_string()?; Ok(()) }
+                5 if bf.field_type == CompactType::Binary => { b.accent_usa_audio_uri = r.read_string()?; Ok(()) }
+                6 if bf.field_type == CompactType::Binary => { b.accent_uk_audio_uri = r.read_string()?; Ok(()) }
+                7 if bf.field_type == CompactType::Binary => { b.deformation_img_uri = r.read_string()?; Ok(()) }
+                8 if bf.field_type == CompactType::Binary => { b.etyma = r.read_string()?; Ok(()) }
+                _ => r.skip(bf.field_type),
+            })?;
+            d.word_basic_info = Some(b);
+            Ok(())
+        }
+        2 if f.field_type == CompactType::List => {
+            let (_, len) = r.read_list_begin()?;
+            for _ in 0..len { d.chn_means.push(read_mean_info(r)?); }
+            Ok(())
+        }
+        3 if f.field_type == CompactType::List => {
+            let (_, len) = r.read_list_begin()?;
+            for _ in 0..len { d.en_means.push(read_mean_info(r)?); }
+            Ok(())
+        }
+        4 if f.field_type == CompactType::List => {
+            let (_, len) = r.read_list_begin()?;
+            for _ in 0..len { d.sentences.push(read_sentence_info(r)?); }
+            Ok(())
+        }
+        _ => r.skip(f.field_type),
+    })?;
+    Ok(d)
 }
 
 fn read_word_media(r: &mut CompactReader<'_>) -> Result<WordMedia, CompactError> {

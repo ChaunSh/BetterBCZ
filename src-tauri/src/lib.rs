@@ -9,16 +9,30 @@ pub mod webview;
 pub mod zpk;
 
 use commands::AppState;
-#[cfg(target_os = "windows")]
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app_state = AppState::initialize().expect("Failed to initialize BetterBCZ AppState");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(app_state)
+        .setup(|app| {
+            // Initialize platform-verified writable directories BEFORE loading settings/session.
+            // Crucial on Android where `dirs::config_dir()` is None and cwd is read-only `/`.
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("BetterBCZ"));
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("BetterBCZ_cache"));
+            storage::init_app_paths(data_dir, cache_dir);
+
+            let app_state = AppState::initialize()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(app_state);
+            Ok(())
+        })
         .on_window_event(|window, event| {
             // PART 3.2: Windows closes completely when main window closes (no tray, no background process).
             #[cfg(target_os = "windows")]
@@ -58,6 +72,8 @@ pub fn run() {
             commands::study_get_daka_info,
             commands::study_submit_daka,
             commands::study_get_config,
+            commands::game_get_home,
+            commands::game_get_home_v2,
             commands::game_get_roadmap,
             commands::game_get_study_record,
             commands::game_start_round,
@@ -70,6 +86,8 @@ pub fn run() {
             commands::resource_get_topic_v2,
             commands::resource_get_zpk_infos,
             commands::resource_fetch_zpk,
+            commands::resource_get_word_meta_v2,
+            commands::resource_get_word_meta_v3,
             commands::resource_get_media_batch,
             commands::resource_get_word_root,
             commands::resource_get_exam_freq_config,

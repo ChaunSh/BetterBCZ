@@ -89,12 +89,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLoadingHome(true);
       setHomeError(null);
       try {
-        const [plans, bundle, catalog, streak, ent] = await Promise.all([
+        const [plans, bundle, catalog, streak, ent, gameHome, gameHomeV2] = await Promise.all([
           tauriApi.getSelectedPlans().catch(() => [] as SelectBookPlanInfo[]),
           tauriApi.getPlansBundle().catch(() => ({ activeBookIds: [], activeUpdatedAt: 0 })),
           tauriApi.getBooksCatalog().catch(() => ({ booksInfo: [], categoriesInfo: [] })),
           tauriApi.getWinStreak(todayYyyymmdd()).catch(() => null),
           tauriApi.getEntitlements().catch(() => null),
+          tauriApi.gameGetHome().catch(() => null),
+          tauriApi.gameGetHomeV2().catch(() => null),
         ]);
 
         const map: Record<number, UserBookBasicInfo> = {};
@@ -109,14 +111,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const resolvedBookId =
           overrideBookId ??
           activeBookId ??
+          gameHomeV2?.activeBookIds?.[0] ??
+          (gameHome?.book.bookId ? gameHome.book.bookId : undefined) ??
           bundle.activeBookIds[0] ??
           plans[0]?.bookId ??
           null;
 
         if (resolvedBookId) {
           setActiveBookIdState(resolvedBookId);
-          const home = await tauriApi.getStudyHomeV2(resolvedBookId);
-          setStudyHome(home);
+          const classicHome = await tauriApi.getStudyHomeV2(resolvedBookId).catch(() => null);
+          const planForBook = plans.find((p) => p.bookId === resolvedBookId);
+          const bookInfo = map[resolvedBookId];
+          const gameBookMatches = gameHome && gameHome.book.bookId === resolvedBookId ? gameHome : null;
+          const gamePlanEntry = gameHomeV2?.plans.find((p) => p.bookId === resolvedBookId);
+
+          let learned = Math.max(
+            classicHome?.progress.learned ?? 0,
+            gameBookMatches?.book.learned ?? 0,
+            planForBook?.learnedWordsCount ?? 0
+          );
+          let mastered = Math.max(
+            classicHome?.progress.mastered ?? 0,
+            gameBookMatches?.book.mastered ?? 0,
+            planForBook?.mastered ?? 0
+          );
+          let total =
+            gameBookMatches?.book.totalCount ||
+            classicHome?.progress.total ||
+            bookInfo?.totalWordsCount ||
+            0;
+
+          // If both home summary endpoints still report 0 learned (common on round-mode accounts),
+          // derive exact real counts from cloud study records (`game_get_study_record` / `get_learned_words`).
+          if (learned === 0 && mastered === 0) {
+            const [gameRecs, classicRecs] = await Promise.all([
+              tauriApi.gameGetStudyRecord(resolvedBookId).catch(() => null),
+              tauriApi.getLearnedWords(resolvedBookId).catch(() => []),
+            ]);
+            if (gameRecs && gameRecs.studyRecords.length > 0) {
+              learned = gameRecs.studyRecords.filter((r) => r.attemptTimes > 0 || r.stage > 0 || r.isKilled).length;
+              mastered = gameRecs.studyRecords.filter((r) => r.isKilled || r.stage >= 3).length;
+            } else if (classicRecs.length > 0) {
+              learned = classicRecs.filter((r) => r.score !== -1024).length;
+              mastered = classicRecs.filter((r) => r.score === -1 || r.score >= 4).length;
+            }
+          }
+
+          if (total === 0 && learned > 0) {
+            total = learned;
+          }
+
+          const todayLearned = Math.max(
+            classicHome?.today.learned ?? 0,
+            gameBookMatches?.learnInfo.learned ?? 0,
+            gamePlanEntry ? gamePlanEntry.finishRound * (gamePlanEntry.countPerRound || 10) : 0
+          );
+          const todayLearningPlan =
+            classicHome?.today.learningPlan ||
+            planForBook?.dailyPlanCount ||
+            (gamePlanEntry ? gamePlanEntry.targetRound * (gamePlanEntry.countPerRound || 10) : 0) ||
+            (gameBookMatches?.learnInfo.groupPlan ? gameBookMatches.learnInfo.groupPlan * 10 : 0);
+          const todayReviewed = Math.max(
+            classicHome?.today.reviewed ?? 0,
+            gameBookMatches?.learnInfo.reviewed ?? 0
+          );
+          const todayReviewPlan =
+            classicHome?.today.reviewPlan || planForBook?.reviewPlanCount || 0;
+
+          const finished =
+            Boolean(classicHome?.today.finished) ||
+            (todayLearningPlan > 0 && todayLearned >= todayLearningPlan);
+
+          setStudyHome({
+            bookStatus: classicHome?.bookStatus ?? gameBookMatches?.book.status ?? 0,
+            progress: { mastered, learned, total },
+            today: {
+              learned: todayLearned,
+              learningPlan: todayLearningPlan,
+              reviewed: todayReviewed,
+              reviewPlan: todayReviewPlan,
+              finished,
+              bookFinished: Boolean(classicHome?.today.bookFinished) || (total > 0 && learned >= total),
+              learningFinishedToday:
+                Boolean(classicHome?.today.learningFinishedToday) || finished,
+              learningFinished:
+                Boolean(classicHome?.today.learningFinished) || (total > 0 && learned >= total),
+            },
+          });
         } else {
           setStudyHome(null);
         }

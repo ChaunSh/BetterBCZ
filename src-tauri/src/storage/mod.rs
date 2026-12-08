@@ -5,8 +5,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use thiserror::Error;
 use uuid::Uuid;
+
+static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static APP_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Called once during Tauri `.setup()` with platform-verified writable paths
+/// (crucial on Android where `dirs::config_dir()` returns `None` and `.` is read-only `/`).
+pub fn init_app_paths(data_dir: PathBuf, cache_dir: PathBuf) {
+    let _ = APP_DATA_DIR.set(data_dir);
+    let _ = APP_CACHE_DIR.set(cache_dir);
+}
 
 #[cfg(windows)]
 const SERVICE_NAME: &str = "io.github.chaunsh.betterbcz";
@@ -95,12 +106,18 @@ impl Default for AppSettings {
 }
 
 pub fn app_config_dir() -> PathBuf {
+    if let Some(dir) = APP_DATA_DIR.get() {
+        return dir.clone();
+    }
     dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(std::env::temp_dir)
         .join("BetterBCZ")
 }
 
 pub fn app_cache_dir() -> PathBuf {
+    if let Some(dir) = APP_CACHE_DIR.get() {
+        return dir.clone();
+    }
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("BetterBCZ")

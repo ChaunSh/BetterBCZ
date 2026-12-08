@@ -232,6 +232,92 @@ export interface AiQuizSubmitAnswerRsp {
   judgeReason: string;
 }
 
+export interface GameBookInfo {
+  bookId: number;
+  bookName: string;
+  totalCount: number;
+  learned: number;
+  mastered: number;
+  cover: string;
+  status: number;
+  remainDay: number;
+}
+
+export interface GameTodayLearnInfo {
+  learned: number;
+  reviewed: number;
+  groupPlan: number;
+  finishGroup: number;
+}
+
+export interface GameStudyHomeInfo {
+  book: GameBookInfo;
+  learnInfo: GameTodayLearnInfo;
+}
+
+export interface GamePlanEntry {
+  bookId: number;
+  bookName: string;
+  countPerRound: number;
+  targetRound: number;
+  finishRound: number;
+}
+
+export interface GamePlansHomeBundle {
+  activeBookIds: number[];
+  plans: GamePlanEntry[];
+}
+
+export interface WordBasicInfo {
+  topicId: number;
+  word: string;
+  accentUsa: string;
+  accentUk: string;
+  accentUsaAudioUri: string;
+  accentUkAudioUri: string;
+  deformationImgUri: string;
+  etyma: string;
+}
+
+export interface MeanInfo {
+  id: number;
+  topicId: number;
+  meanType: string;
+  mean: string;
+}
+
+export interface SentenceInfo {
+  id: number;
+  topicId: number;
+  chnMeanId: number;
+  sentence: string;
+  sentenceTrans: string;
+  highlightPhrase: string;
+  imgUri: string;
+  audioUri: string;
+}
+
+export interface WordDictV2 {
+  wordBasicInfo: WordBasicInfo | null;
+  chnMeans: MeanInfo[];
+  enMeans: MeanInfo[];
+  sentences: SentenceInfo[];
+}
+
+export interface WordListWordMetaV2 {
+  topicKey: TopicKey;
+  word: string;
+  meanCn: string;
+  accentUsaAudioUri: string;
+}
+
+export interface TopicResourceV2 {
+  zpkInfo: ZpkInfo | null;
+  dict: WordDictV2 | null;
+  media: WordMedia | null;
+  rawV3Json: string | null;
+}
+
 export interface TopicKey {
   topicId: number;
   wordLevelId: number;
@@ -492,6 +578,8 @@ export const tauriApi = {
     invoke<UserDakaShareInfo>("study_submit_daka", { bookId, count, clientDate }),
 
   // Round-Based GameApi & AI Quiz
+  gameGetHome: () => invoke<GameStudyHomeInfo>("game_get_home"),
+  gameGetHomeV2: () => invoke<GamePlansHomeBundle>("game_get_home_v2"),
   gameGetRoadmap: (bookId: number) => invoke<{ topicIds: number[]; version: number }>("game_get_roadmap", { bookId }),
   gameGetStudyRecord: (bookId: number) => invoke<StudyRecordResponse>("game_get_study_record", { bookId }),
   gameStartRound: (
@@ -519,9 +607,15 @@ export const tauriApi = {
 
   // Resources, ZPK & Wiki Entitlements
   getTopicV3: (topicId: number) => invoke<string>("resource_get_topic_v3", { topicId }),
+  getTopicV2: (key: TopicKey, channel = 1) =>
+    invoke<TopicResourceV2>("resource_get_topic_v2", { key, channel }),
   getZpkInfos: (keys: TopicKey[]) => invoke<ZpkInfo[]>("resource_get_zpk_infos", { keys }),
   fetchZpk: (topicId: number, zpkUri: string) =>
     invoke<UnpackedZpkPayload>("resource_fetch_zpk", { topicId, zpkUri }),
+  getWordMetaV2: (keys: TopicKey[]) =>
+    invoke<WordListWordMetaV2[]>("resource_get_word_meta_v2", { keys }),
+  getWordMetaV3: (bookId: number) =>
+    invoke<WordListWordMetaV2[]>("resource_get_word_meta_v3", { bookId }),
   getMediaBatch: (topicIds: number[]) => invoke<WordMedia[]>("resource_get_media_batch", { topicIds }),
   getWordRoot: (topicId: number) => invoke<WordRootRes>("resource_get_word_root", { topicId }),
   getRealExamStat: (bookId: number, topicId: number) =>

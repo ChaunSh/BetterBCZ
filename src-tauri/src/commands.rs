@@ -501,6 +501,26 @@ pub async fn study_get_config(
 // ---------- Round-Based GameApi & AI Quiz Commands ----------
 
 #[tauri::command]
+pub async fn game_get_home(state: State<'_, AppState>) -> Result<game::GameStudyHomeInfo, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    game::get_home(&state.thrift, &ctx, &sess.access_token)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
+pub async fn game_get_home_v2(
+    state: State<'_, AppState>,
+) -> Result<game::GamePlansHomeBundle, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    game::get_home_v2(&state.thrift, &ctx, &sess.access_token)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
 pub async fn game_get_roadmap(
     state: State<'_, AppState>,
     book_id: i32,
@@ -672,6 +692,30 @@ pub async fn resource_fetch_zpk(
     zpk_uri: String,
 ) -> Result<resource::UnpackedZpkPayload, String> {
     resource::fetch_and_unpack_zpk(topic_id, &zpk_uri).await
+}
+
+#[tauri::command]
+pub async fn resource_get_word_meta_v2(
+    state: State<'_, AppState>,
+    keys: Vec<resource::TopicKey>,
+) -> Result<Vec<resource::WordListWordMetaV2>, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    resource::get_word_list_word_meta_v2(&state.thrift, &ctx, &sess.access_token, &keys)
+        .await
+        .map_err(map_rpc_err)
+}
+
+#[tauri::command]
+pub async fn resource_get_word_meta_v3(
+    state: State<'_, AppState>,
+    book_id: i32,
+) -> Result<Vec<resource::WordListWordMetaV2>, String> {
+    let sess = state.require_session()?;
+    let ctx = state.client_ctx();
+    resource::get_word_list_word_meta_v3(&state.thrift, &ctx, &sess.access_token, book_id)
+        .await
+        .map_err(map_rpc_err)
 }
 
 #[tauri::command]

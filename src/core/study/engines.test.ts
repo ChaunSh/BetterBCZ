@@ -13,6 +13,7 @@ import {
 import { buildSpellPrompt, evaluateSpelling } from "./spellEngine";
 import { selectWordAudioUrl } from "../audio/studyAudioController";
 import { evaluateWikiModuleAccess } from "../wiki/entitlementGuard";
+import { resolveQuizLayout } from "./quizLayout";
 
 function sampleCard(topicId: number, word: string): StudyWordCard {
   return {
@@ -105,5 +106,14 @@ describe("Core Study Engines", () => {
     expect(
       evaluateWikiModuleAccess("ROOT_AFFIX", { isVipActive: true, vipExpireTimeMs: 9_999_999_999_999 }, 1000).allowed
     ).toBe(true);
+  });
+
+  it("resolves responsive quiz layouts for portrait, wide landscape, and manual overrides", () => {
+    expect(resolveQuizLayout("auto", 412, 915)).toBe("bottom-rows");
+    expect(resolveQuizLayout("auto", 1280, 800)).toBe("right-rows");
+    expect(resolveQuizLayout("auto", 860, 800)).toBe("grid-2x2");
+    expect(resolveQuizLayout("grid-2x2", 412, 915)).toBe("grid-2x2");
+    expect(resolveQuizLayout("right-rows", 412, 915)).toBe("right-rows");
+    expect(resolveQuizLayout("bottom-rows", 1280, 800)).toBe("bottom-rows");
   });
 });
